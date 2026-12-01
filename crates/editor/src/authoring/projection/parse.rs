@@ -132,14 +132,21 @@ impl<'a> BlockProjectionParser<'a> {
             "choice" => self.project_choice(tokens, head, source_range, depth, blocks),
             "if" => self.project_if(tokens, head, source_range, depth, blocks),
             "loop" => self.project_loop(tokens, head, source_range, depth, blocks),
-            "let" => blocks.push(self.block(
-                BlockKind::Declaration,
-                source_range,
-                None,
-                depth,
-                None,
-                false,
-            )),
+            "let" | "public"
+                if name == "let"
+                    || tokens
+                        .get(head + 1)
+                        .is_some_and(|index| self.text(*index) == "let") =>
+            {
+                blocks.push(self.block(
+                    BlockKind::Declaration,
+                    source_range,
+                    None,
+                    depth,
+                    None,
+                    false,
+                ))
+            }
             "break" | "return" => {
                 blocks.push(self.block(BlockKind::Control, source_range, None, depth, None, false))
             }

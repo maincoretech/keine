@@ -712,10 +712,12 @@ fn execute_step(
                 };
                 let (mut text, mut markup, mut pauses) = compile_rich_text(&text);
                 let mut speaker = dialogue.speaker.clone();
+                let mut speaker_color = dialogue.speaker_color;
                 if let Some(previous) = state.dialogue.as_ref().or(state.previous_dialogue.as_ref())
                 {
                     if dialogue.options.inherit_speaker {
                         speaker.clone_from(&previous.speaker);
+                        speaker_color = previous.speaker_color;
                     }
                     if dialogue.options.concat {
                         let pause_offset = previous.text.chars().count();
@@ -737,7 +739,7 @@ fn execute_step(
                 }
                 state.dialogue = Some(Dialogue {
                     speaker,
-                    speaker_color: dialogue.speaker_color,
+                    speaker_color,
                     markup,
                     text,
                     visible_chars: 0,
@@ -3829,13 +3831,14 @@ mod tests {
 
     #[test]
     fn native_dialogue_options_keep_concat_pauses_and_inherited_speaker() {
+        let hero_color = crate::types::Rgba::new(0.25, 0.5, 1.0, 1.0);
         let say = |text: &str, speaker: &str, options| {
             Action::EiyashouSay(EiyashouDialogue {
                 text: EiyashouText {
                     parts: vec![EiyashouTextPart::Literal(text.into())],
                 },
                 speaker: speaker.into(),
-                speaker_color: None,
+                speaker_color: (!speaker.is_empty()).then_some(hero_color),
                 options,
                 source_id: text.into(),
             })
@@ -3860,6 +3863,7 @@ mod tests {
         let dialogue = state.dialogue.unwrap();
         assert_eq!(dialogue.text, "前后");
         assert_eq!(dialogue.speaker, "hero");
+        assert_eq!(dialogue.speaker_color, Some(hero_color));
         assert!(dialogue.auto_advance);
         assert_eq!(dialogue.volume, 0.4);
         assert_eq!(

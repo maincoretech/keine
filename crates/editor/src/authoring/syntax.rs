@@ -126,7 +126,7 @@ impl gpui_kit::base::input::SyntaxContextProvider for EditingContext {
 }
 
 const KEYWORDS: &[&str] = &[
-    "scene", "choice", "if", "else", "loop", "let", "break", "return", "true", "false",
+    "scene", "choice", "if", "else", "loop", "let", "public", "break", "return", "true", "false",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -253,9 +253,10 @@ pub fn tick(mut context: TickContext) {
     // Consume one yield only; never apply the same input to the next line.
     let progress = if presentation_advance {
         *context.auto_timer = 0.0;
-        advance_once(
+        advance_from_input(
             context.state.bypass_change_detection(),
             &mut context.checkpoint,
+            &mut context.typewriter_clock,
         )
     } else {
         let target_chars = dialogue_target(&context.state, &mut context.typewriter_clock);
@@ -587,6 +588,43 @@ fn point_inside_rect(point: Vec2, center: Vec2, size: Vec2) -> bool {
         && size.y > 0.0
         && (point.x - center.x).abs() <= size.x * 0.5
         && (point.y - center.y).abs() <= size.y * 0.5
+}
+
+fn advance_from_input(
+    state: &mut State,
+    checkpoint: &mut crate::storage::save::ContinuationCheckpoint,
+    clock: &mut TypewriterClock,
+) -> TickProgress {
+    if let Some(dialogue) = &mut state.dialogue {
+        let target = clock.dialogue_length.count(&dialogue.text);
+        if dialogue.visible_chars < target && matches!(clock.pause, TypewriterPause::Input) {
+            clock.pause = TypewriterPause::Idle;
+            clock.next_pause += 1;
+            return TickProgress {
+                changed: true,
+                ..default()
+            };
+        }
+        if let Some((index, pause)) = dialogue
+            .pauses
+            .iter()
+            .enumerate()
+            .skip(clock.next_pause)
+            .find(|(_, pause)| {
+                pause.duration.is_none() && (dialogue.visible_chars..target).contains(&pause.at)
+            })
+        {
+            dialogue.visible_chars = pause.at;
+            clock.fractional_chars = 0.0;
+            clock.next_pause = index;
+            clock.pause = TypewriterPause::Input;
+            return TickProgress {
+                changed: true,
+                ..default()
+            };
+        }
+    }
+    advance_once(state, checkpoint)
 }
 
 fn advance_once(
@@ -1930,6 +1968,38 @@ mod tests {
         update_typewriter(&mut state, 0.3, 10., &mut clock);
         assert_eq!(state.dialogue.as_ref().unwrap().visible_chars, 2);
         assert_eq!(state.dialogue.as_ref().unwrap().text, "前後");
+    }
+
+    #[test]
+    fn advance_input_releases_only_one_inline_wait() {
+        let mut state = State::new();
+        state.current_scene = "main".into();
+        state.insert_scene(
+            "main".into(),
+            vec![Action::EiyashouSay(keine_core::EiyashouDialogue {
+                speaker: "Rin".into(),
+                speaker_color: None,
+                text: keine_core::EiyashouText::literal("前段[wait]中段[wait]後段"),
+                options: keine_core::SayOptions::default(),
+                source_id: "inline-advance".into(),
+            })],
+        );
+        assert_eq!(step::step(&mut state), step::StepResult::AwaitClick);
+        let mut clock = TypewriterClock::default();
+        let mut checkpoint = crate::storage::save::ContinuationCheckpoint::default();
+
+        update_typewriter(&mut state, 0.0, 10.0, &mut clock);
+        advance_from_input(&mut state, &mut checkpoint, &mut clock);
+        assert_eq!(state.dialogue.as_ref().unwrap().visible_chars, 2);
+        assert!(matches!(clock.pause, TypewriterPause::Input));
+
+        for (before, after) in [(2, 4), (4, 6)] {
+            advance_from_input(&mut state, &mut checkpoint, &mut clock);
+            assert_eq!(state.dialogue.as_ref().unwrap().visible_chars, before);
+            update_typewriter(&mut state, 1.0, 10.0, &mut clock);
+            assert_eq!(state.dialogue.as_ref().unwrap().visible_chars, after);
+            assert_eq!(state.cursor, 1);
+        }
     }
 
     #[test]

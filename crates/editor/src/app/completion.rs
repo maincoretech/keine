@@ -320,8 +320,10 @@ impl ShouCompletion {
                             }),
                     );
                 }
-                if matches!(command, "set" | "input.request") && field.key == "0" {
-                    values.extend(variable_names(source));
+                if (matches!(command, "set" | "input.request") && field.key == "0")
+                    || (command == "ui.message" && field.key == "result")
+                {
+                    values.extend(variable_names(source, offset));
                     values.extend(
                         index
                             .into_iter()
@@ -493,7 +495,8 @@ fn parameter_help(command: &str, name: &str) -> String {
         }
         ("se", "loop") => "Repeat playback. true requires an explicit id; default false.",
         ("se", "id") => "Playback ID for se.stop(id). An ID alone does not enable looping.",
-        ("se" | "bgm", "fade") => {
+        ("se", "fade") => "Fade in when playback starts; default 0ms.",
+        ("bgm", "fade") => {
             "Fade in when playing; fade out when stopping. Starts with actual playback; default 0ms."
         }
         ("se", "fade_out") => {
@@ -501,6 +504,9 @@ fn parameter_help(command: &str, name: &str) -> String {
         }
         ("se.stop", "fade") => {
             "Fade out this playback ID before stopping. * stops every effect, including loops; default 0ms."
+        }
+        ("video.play", "wait") => {
+            "Wait for the video to finish. Defaults to false for loops and true otherwise."
         }
         ("camera.effect" | "camera.move" | "camera.reset", "duration") => {
             "Transition time, not effect lifetime. 0ms is immediate; nonblocking transitions can be replaced by a later camera command."
@@ -664,10 +670,39 @@ fn completion_candidates(
     {
         let tail = line.get(body.range.end..)?;
         if tail.starts_with(',') {
+            let has_speaker = !line[..body.range.start].trim().is_empty() || {
+                let body_start = prefix.len() - line.len() + body.range.start;
+                let mut tokens = lexical.iter().rev().filter(|token| {
+                    token.range.end <= body_start
+                        && !matches!(
+                            token.kind,
+                            NativeTokenKind::Comment | NativeTokenKind::Whitespace
+                        )
+                });
+                let mut depth = 0;
+                loop {
+                    let Some(token) = tokens.next() else {
+                        break false;
+                    };
+                    match &prefix[token.range.clone()] {
+                        "}" => depth += 1,
+                        "{" if depth > 0 => depth -= 1,
+                        "{" => {
+                            break tokens
+                                .next()
+                                .is_some_and(|colon| &prefix[colon.range.clone()] == ":")
+                                && tokens
+                                    .next()
+                                    .is_some_and(|name| name.kind == NativeTokenKind::Identifier);
+                        }
+                        _ => {}
+                    }
+                }
+            };
             let parts = tail.split(',').skip(1).collect::<Vec<_>>();
             let raw = parts.last()?.trim();
             if let Some((name, typed)) = raw.split_once(':') {
-                if matches!(name.trim(), "concat" | "auto" | "inherit_speaker") {
+                if name.trim() == "auto" || (!has_speaker && name.trim() == "inherit_speaker") {
                     return candidate_set(source, offset, index, typed.trim(), ["true", "false"]);
                 }
                 return None;
@@ -675,6 +710,7 @@ fn completion_candidates(
             let mut candidates = native_text_argument_names()
                 .iter()
                 .copied()
+                .filter(|name| !has_speaker || *name != "inherit_speaker")
                 .filter(|name| {
                     !parts[..parts.len().saturating_sub(1)]
                         .iter()
@@ -714,7 +750,7 @@ fn completion_candidates(
             offset,
             index,
             &prefix[word_start..],
-            variable_names(source)
+            variable_names(source, offset)
                 .into_iter()
                 .chain(index.variables.iter().map(|(_, name)| name.clone())),
         );
@@ -920,11 +956,18 @@ fn completion_candidates(
             .iter()
             .map(|character| format!("{}: \"\"", character.id)),
     );
+    candidates.push("public let ".into());
     candidate_set(source, offset, index, typed, candidates)
 }
 
-fn variable_names(source: &str) -> Vec<String> {
-    let tokens = keine_loader::native_tokens(source)
+fn variable_names(source: &str, offset: usize) -> Vec<String> {
+    let document = parse_native_document(source);
+    let current_scene = document.scenes.iter().find(|scene| {
+        scene.range.start <= offset
+            && (offset <= scene.range.end || source[scene.range.end..offset].trim().is_empty())
+    });
+    let tokens = document
+        .tokens
         .into_iter()
         .filter(|token| {
             !matches!(
@@ -934,12 +977,19 @@ fn variable_names(source: &str) -> Vec<String> {
         })
         .collect::<Vec<_>>();
     tokens
-        .windows(2)
-        .filter(|pair| {
-            source.get(pair[0].range.clone()) == Some("let")
-                && pair[1].kind == NativeTokenKind::Identifier
+        .windows(3)
+        .enumerate()
+        .filter(|(index, declaration)| {
+            let start = declaration[0].range.start;
+            source.get(declaration[0].range.clone()) == Some("let")
+                && declaration[1].kind == NativeTokenKind::Identifier
+                && source.get(declaration[2].range.clone()) == Some("=")
+                && (current_scene.is_some_and(|scene| scene.range.contains(&start))
+                    || index.checked_sub(1).is_some_and(|previous| {
+                        source.get(tokens[previous].range.clone()) == Some("public")
+                    }))
         })
-        .map(|pair| source[pair[1].range.clone()].to_owned())
+        .map(|(_, declaration)| source[declaration[1].range.clone()].to_owned())
         .collect()
 }
 
@@ -1182,6 +1232,11 @@ mod tests {
             menu(source, source.len(), &index).unwrap().values,
             ["score"]
         );
+        let source = "scene start { let left = 0, public let shared = 0 } scene second { let right = 0, let temp = r";
+        assert_eq!(
+            variable_names(source, source.len()),
+            ["shared", "right", "temp"]
+        );
         let source = "scene start { camera.move(all, x: 10) }";
         let hover = source_hover(source, source.find("x:").unwrap()).unwrap();
         let lsp_types::HoverContents::Markup(markup) = hover.contents else {
@@ -1311,14 +1366,20 @@ mod tests {
     }
     #[test]
     fn dialogue_tail_completion_preserves_body_and_existing_options() {
+        assert_eq!(complete("scene start {\n  hero: \"你好\", inh"), None);
         assert_eq!(
-            complete("scene start {\n  hero: \"你好\", con"),
-            Some("cat: ".into())
+            complete("scene start {\n  hero: {\n    \"你好\", inh"),
+            None
         );
         assert_eq!(
-            complete("scene start {\n  \"你好\", concat: f"),
+            complete("scene start {\n  \"你好\", inh"),
+            Some("erit_speaker: ".into())
+        );
+        assert_eq!(
+            complete("scene start {\n  \"你好\", auto: f"),
             Some("alse".into())
         );
+        assert_eq!(complete("scene start {\n  \"你好\", concat: f"), None);
         assert_eq!(complete("scene start {\n  \"你好\", auto: true, au"), None);
     }
 

@@ -710,6 +710,10 @@ fn project_successors(
 
 fn collect_eiyashou_action_reads(action: &Action, reads: &mut HashSet<String>) {
     match action {
+        Action::RequestInput { spec } => {
+            reads.insert(spec.variable.clone());
+        }
+        Action::SystemMessage { spec } => reads.extend(spec.result_variable.iter().cloned()),
         Action::EiyashouSay(dialogue) => collect_eiyashou_text_reads(&dialogue.text, reads),
         Action::EiyashouMenu { prompt, choices } => {
             collect_eiyashou_text_reads(prompt, reads);
@@ -1324,12 +1328,12 @@ scene ending {
         fs::create_dir_all(&root).unwrap();
         fs::write(
             root.join("opening.shou"),
-            r#"scene opening { let visits = 1, goto(ending) }"#,
+            r#"scene opening { public let visits = 1, let enabled = false, enabled = not enabled, goto(ending) }"#,
         )
         .unwrap();
         fs::write(
             root.join("ending.shou"),
-            r#"scene ending { visits += 1, "Visits: ${visits}" }"#,
+            r#"scene ending { let enabled = "other scene", visits += 1, "${enabled}: ${visits}" }"#,
         )
         .unwrap();
 
@@ -1339,7 +1343,26 @@ scene ending {
             scenes
                 .iter()
                 .flat_map(|scene| &scene.diagnostics)
-                .all(|diagnostic| !diagnostic.message.contains("unknown variable"))
+                .all(|diagnostic| diagnostic.level != DiagnosticLevel::Error)
+        );
+        let opening = scenes.iter().find(|scene| scene.name == "opening").unwrap();
+        let ending = scenes.iter().find(|scene| scene.name == "ending").unwrap();
+        let mut state = State::new();
+        state.install_program(Program::from_scenes([
+            ("opening".to_owned(), opening.actions.clone()),
+            ("ending".to_owned(), ending.actions.clone()),
+        ]));
+        state.current_scene = "opening".into();
+        assert_eq!(step::step(&mut state), StepResult::AwaitClick);
+        assert_eq!(state.dialogue.as_ref().unwrap().text, "other scene: 2");
+
+        fs::write(root.join("ending.shou"), r#"scene ending { "${enabled}" }"#).unwrap();
+        let scenes = load_scenes(&project(&project_root)).unwrap();
+        assert!(
+            scenes
+                .iter()
+                .flat_map(|scene| &scene.diagnostics)
+                .any(|diagnostic| { diagnostic.message.contains("unknown variable `enabled`") })
         );
         let _ = fs::remove_dir_all(project_root);
     }
@@ -1456,9 +1479,9 @@ scene start {
     "with": goto(setup)
   }
 }
-scene setup { let name = "Rin", goto(read_after_init) }
-scene read_without_init { "${name}" }
-scene read_after_init { "${name}" }
+scene setup { public let name = "Rin", goto(read_after_init) }
+scene read_without_init { input.request(name) }
+scene read_after_init { input.request(name) }
 "#,
         )
         .unwrap();

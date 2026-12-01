@@ -223,7 +223,6 @@ impl InsertKind {
             "goto" => Self::Goto,
             "call" => Self::Call,
             "wait" => Self::Wait,
-            "gallery.unlock" => Self::Native("extra.unlock"),
             "camera.move" => Self::CameraMove,
             "camera.shake" => Self::CameraShake,
             "sprite.focus.configure" => Self::SpriteFocusRule,
@@ -526,10 +525,10 @@ pub fn insertion_statement(
                 "assets.loading(mode: auto, lookahead: 20, blocking: false) {{ resource({}, kind: background) }}",
                 first_background.ok_or(AuthoringEditError::MissingInsertionPoint)?
             ),
-            "input.request" => format!(
-                "input.request({}, type: string, title: \"Name\")",
-                unique_variable_name(source)
-            ),
+            "input.request" => {
+                let name = unique_variable_name(source);
+                format!("let {name} = \"\",\n{statement_indent}input.request({name}, title: \"Name\")")
+            }
             "text.paragraph.style" => "text.paragraph.style(literary, typewriter_speed: 0.03)".to_owned(),
             "sprite.update" => format!(
                 "sprite.update({}_slot, {})",

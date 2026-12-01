@@ -788,6 +788,11 @@ impl EiyashouProjection {
             .get(suffix_start..block.statement_range.end)
             .ok_or(BlockEditError::StaleRange)?
             .to_owned();
+        if metadata.speaker.is_some()
+            && let Some(range) = suffix.inherit_speaker_range
+        {
+            tail.replace_range(range.start - suffix_start..range.end - suffix_start, "");
+        }
         match (suffix.voice_range, metadata.voice.as_deref()) {
             (Some(range), voice) => {
                 tail.replace_range(

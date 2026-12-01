@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -291,7 +292,7 @@ fn build_model(
     if !initial.session_variables.is_empty() || !initial.shared_variables.is_empty() {
         bail!("persistent compatibility variables require manual migration");
     }
-    let initial_variables = initial.variables.into_iter().collect::<BTreeMap<_, _>>();
+    let mut initial_variables = initial.variables.into_iter().collect::<BTreeMap<_, _>>();
     let mut variable_names = initial_variables.keys().cloned().collect::<Vec<_>>();
     for scene in scenes {
         for action in &scene.actions {
@@ -304,6 +305,12 @@ fn build_model(
                 variable_names.push(name.clone());
             }
             match action {
+                Action::UserInput { variable, .. } => {
+                    variable_names.push(variable.clone());
+                    initial_variables
+                        .entry(variable.clone())
+                        .or_insert_with(|| keine_core::Value::Str(String::new()));
+                }
                 Action::Menu { choices, .. } => {
                     for choice in choices {
                         if let ChoiceTarget::Assign(assignments) = &choice.target {
@@ -476,7 +483,7 @@ fn write_project(
             source.push_str("\nscene migration_start {\n");
             for (name, value) in &model.initial_variables {
                 source.push_str(&format!(
-                    "  // Original variable: {}\n  let {} = {},\n",
+                    "  // Original variable: {}\n  public let {} = {},\n",
                     name.replace(['\n', '\r'], " "),
                     model.variable_ids[name],
                     v11::value(value)?
@@ -612,7 +619,8 @@ fn render_scenes(
                 action_index += 4;
                 continue;
             }
-            let action = &scene.actions[action_index];
+            let start = action_index;
+            let action = &scene.actions[start];
             action_index += 1;
             if matches!(action, Action::Comment)
                 || (matches!(action, Action::FocusPortrait { .. })
@@ -621,11 +629,11 @@ fn render_scenes(
             {
                 continue;
             }
-            statements.push(render_action(action, model).with_context(|| {
+            let action = join_dialogue_continuations(action, &scene.actions, &mut action_index);
+            statements.push(render_action(&action, model).with_context(|| {
                 format!(
                     "unsupported action in scene {:?} at index {}",
-                    scene.name,
-                    action_index - 1
+                    scene.name, start
                 )
             })?);
         }
@@ -640,6 +648,45 @@ fn render_scenes(
         output.push_str("}\n");
     }
     Ok(output)
+}
+
+fn join_dialogue_continuations<'a>(
+    first: &'a Action,
+    actions: &[Action],
+    cursor: &mut usize,
+) -> Cow<'a, Action> {
+    let mut combined = Cow::Borrowed(first);
+    while let (
+        Action::Say {
+            speaker, options, ..
+        },
+        Some(Action::Say {
+            speaker: next_speaker,
+            text: next_text,
+            options: next_options,
+        }),
+    ) = (combined.as_ref(), actions.get(*cursor))
+    {
+        let same_speaker = next_speaker.is_empty()
+            || next_options.inherit_speaker
+            || (!options.inherit_speaker && speaker == next_speaker);
+        if !next_options.concat
+            || !same_speaker
+            || options.auto_advance
+            || options.vocal.is_some()
+            || next_options.vocal.is_some()
+        {
+            break;
+        }
+        let Action::Say { text, options, .. } = combined.to_mut() else {
+            unreachable!()
+        };
+        text.push_str("[wait]");
+        text.push_str(next_text);
+        options.auto_advance = next_options.auto_advance;
+        *cursor += 1;
+    }
+    combined
 }
 
 fn has_portrait_rule(action: &Action) -> bool {
@@ -669,6 +716,13 @@ fn render_action(action: &Action, model: &MigrationModel) -> Result<String> {
             text,
             options,
         } => {
+            // WebGAL's leading `|` supplies a line break between the two
+            // fragments. Drop that separator when giving the fragment its own box.
+            let text = if options.concat {
+                text.strip_prefix('\n').unwrap_or(text)
+            } else {
+                text
+            };
             let text = string_literal(text);
             let mut voice = options
                 .vocal
@@ -681,13 +735,10 @@ fn render_action(action: &Action, model: &MigrationModel) -> Result<String> {
             if options.volume != 1.0 {
                 voice.push_str(&format!(", volume: {}", number(options.volume)));
             }
-            if options.concat {
-                voice.push_str(", concat: true");
-            }
             if options.auto_advance {
                 voice.push_str(", auto: true");
             }
-            if options.inherit_speaker {
+            if speaker.is_empty() && (options.inherit_speaker || options.concat) {
                 voice.push_str(", inherit_speaker: true");
             }
             if speaker.is_empty() {
@@ -714,12 +765,13 @@ fn render_action(action: &Action, model: &MigrationModel) -> Result<String> {
             number(*volume),
             duration(*fade_seconds)
         )),
-        Action::Effect { file, volume, id } if id.is_none() => Ok(format!(
+        Action::Effect {
+            file: Some(file),
+            volume,
+            id: None,
+        } => Ok(format!(
             "se({}, volume: {})",
-            file.as_ref()
-                .map(|file| asset_id(model, ResourceKind::Effect, file))
-                .transpose()?
-                .unwrap_or_else(|| "none".into()),
+            asset_id(model, ResourceKind::Effect, file)?,
             number(*volume)
         )),
         other => bail!("{other:?}"),
@@ -1016,9 +1068,7 @@ mod tests {
         };
         let options = keine_core::action::SayOptions {
             volume: 0.3,
-            concat: true,
             auto_advance: true,
-            inherit_speaker: true,
             ..Default::default()
         };
         let dialogue = render_action(
@@ -1037,6 +1087,18 @@ mod tests {
             panic!("not dialogue");
         };
         assert_eq!(say.options, options);
+        let continued = Action::Say {
+            speaker: String::new(),
+            text: "\n继续\n换行".into(),
+            options: keine_core::action::SayOptions {
+                concat: true,
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            render_action(&continued, &model).unwrap(),
+            r#""继续\n换行", inherit_speaker: true"#
+        );
         let choices = [keine_core::action::Choice {
             text: "Next".into(),
             target: ChoiceTarget::ChangeScene("next".into()),
@@ -1297,7 +1359,8 @@ mod tests {
             "title: Legacy\nadapter:\n  script: webgal\n  asset:\n    - path: .\n      format: fs\n",
         )
         .unwrap();
-        fs::write(source.join("scripts/start.txt"), "Alice:Hello;").unwrap();
+        let original = "Alice:Hello;\n  |World -concat;\nAgain -concat;\nBob:Goodbye -concat;\ngetUserInput:player;";
+        fs::write(source.join("scripts/start.txt"), original).unwrap();
 
         run(&source, &target, &LoaderRegistry::default()).unwrap();
 
@@ -1307,8 +1370,15 @@ mod tests {
         assert!(config.contains("script: keine"));
         assert_eq!(GameConfig::from_yaml(&config).unwrap().script.version, 2);
         let native = fs::read_to_string(target.join("scripts/start.shou")).unwrap();
-        assert!(native.contains("speaker_0001: \"Hello\""));
-        assert!(!native.contains("Alice:Hello;"));
+        assert!(native.contains(r#"speaker_0001: "Hello[wait]\nWorld[wait]Again""#));
+        assert!(native.contains("speaker_0002: \"Goodbye\""));
+        assert!(native.contains("public let variable_0001 = \"\""));
+        assert!(native.contains("input.request(variable_0001"));
+        assert!(!native.contains("concat"));
+        assert_eq!(
+            fs::read_to_string(source.join("scripts/start.txt")).unwrap(),
+            original
+        );
     }
 
     #[test]

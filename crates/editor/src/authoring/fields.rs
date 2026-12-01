@@ -144,7 +144,7 @@ pub(crate) fn source_field_choices(
         ("text.presentation", "0") => &["paragraph", "dialogue"],
         ("input.request", "type") => &["string", "number", "bool"],
         ("assets.loading", "mode") => &["auto", "manual"],
-        ("extra.unlock" | "gallery.unlock", "0") => &["cg", "bgm"],
+        ("extra.unlock", "0") => &["cg", "bgm"],
         ("ui.message", "0") => &["alert", "confirm"],
         ("key", "time") => &["0ms", "500ms", "1s", "2s"],
         ("wait", "0") => &["200ms", "500ms", "1s", "2s"],
@@ -162,7 +162,7 @@ pub(crate) fn source_field_choices(
         ("camera.move" | "camera.shake" | "camera.effect" | "camera.reset", "0") => {
             &["scene", "characters", "all", "none"]
         }
-        ("dialogue", "concat" | "auto" | "inherit_speaker") => &["true", "false"],
+        ("dialogue", "auto" | "inherit_speaker") => &["true", "false"],
         ("text.intro" | "frame", "hold") => &["true", "false"],
         (_, "falloff" | "shake.falloff") => &["linear", "exponential"],
         (_, "axis" | "shake.axis") => &["both", "x", "y"],
@@ -268,8 +268,8 @@ pub(crate) fn command_field_label(kind: &BlockKind, command: &str, field_key: &s
             ("text.presentation", 0) => "Mode".into(),
             ("text.style", 0) => "Style".into(),
             ("particle.hide" | "video.stop" | "text.float.hide", 0) => "Target".into(),
-            ("extra.unlock" | "gallery.unlock", 0) => "Kind".into(),
-            ("extra.unlock" | "gallery.unlock", 1) => "Asset".into(),
+            ("extra.unlock", 0) => "Kind".into(),
+            ("extra.unlock", 1) => "Asset".into(),
             ("input.request", 0) => "Variable".into(),
             ("text.paragraph.style", 0) => "Style".into(),
             ("particle.show", 0) => "ID".into(),

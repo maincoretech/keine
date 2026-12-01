@@ -720,7 +720,7 @@ pub(super) fn render(action: &Action, model: &MigrationModel) -> Result<Option<S
                 keine_core::UnlockKind::Bgm => ("bgm", ResourceKind::Bgm),
             };
             format!(
-                "gallery.unlock({kind}, {}, name: {})",
+                "extra.unlock({kind}, {}, name: {})",
                 asset_id(model, resource, file)?,
                 string_literal(name)
             )
@@ -742,7 +742,7 @@ pub(super) fn render(action: &Action, model: &MigrationModel) -> Result<Option<S
             video.muted,
             number(video.alpha),
             video.skippable,
-            video.wait_for_finished,
+            video.wait_for_finished && !video.looped,
             enum_name(&video.mode)?
         ),
         Action::StopVideo { id, fade_out } => format!(
@@ -868,19 +868,25 @@ pub(super) fn verify(action: &Action, source: &str, model: &MigrationModel) -> R
             | Action::Flow { when: Some(_), .. }
             | Action::SelectSpriteImageByCondition { .. }
     );
+    let input_target = match &expected {
+        Action::RequestInput { spec } => Some(spec.variable.as_str()),
+        _ => None,
+    };
     let declarations = if control_flow {
         model
             .initial_variables
             .iter()
             .map(|(name, initial)| {
                 Ok(format!(
-                    "let {} = {}, ",
+                    "public let {} = {}, ",
                     model.variable_ids[name],
                     value(initial)?
                 ))
             })
             .collect::<Result<Vec<_>>>()?
             .concat()
+    } else if let Some(target) = input_target {
+        format!("public let {target} = \"\", ")
     } else {
         String::new()
     };
@@ -908,7 +914,8 @@ pub(super) fn verify(action: &Action, source: &str, model: &MigrationModel) -> R
         .diagnostics
         .iter()
         .any(|diagnostic| diagnostic.level == DiagnosticLevel::Error)
-        || report.actions != std::slice::from_ref(&expected)
+        || report.actions.get(usize::from(input_target.is_some())..)
+            != Some(std::slice::from_ref(&expected))
     {
         bail!(
             "generated command does not preserve its typed action: {source}\nexpected: {expected:?}\nactual: {:?}\ndiagnostics: {:?}",
@@ -1133,7 +1140,8 @@ fn expected_action(action: &Action, model: &MigrationModel) -> Result<Action> {
             *image = asset_id(model, ResourceKind::Figure, image)?
         }
         Action::PlayVideo { video } => {
-            video.file = asset_id(model, ResourceKind::Video, &video.file)?
+            video.file = asset_id(model, ResourceKind::Video, &video.file)?;
+            video.wait_for_finished &= !video.looped;
         }
         Action::EiyashouBgm {
             file: Some(file), ..
@@ -1556,7 +1564,7 @@ mod tests {
         let command = render(&action, &model).unwrap().unwrap();
         verify(&action, &command, &model).unwrap();
         let source = format!(
-            "scene main {{ let score = 0, let wrong = false, {command}, \"After\" }}\nscene yes {{ score = 1 }}\nscene no {{ wrong = true }}"
+            "scene main {{ public let score = 0, public let wrong = false, {command}, \"After\" }}\nscene yes {{ score = 1 }}\nscene no {{ wrong = true }}"
         );
         let scenes = keine_loader::parse_native_scenes(&source);
         assert!(

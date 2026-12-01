@@ -24,6 +24,7 @@ use crate::types::{
 pub struct SayOptions {
     pub vocal: Option<String>,
     pub volume: f32,
+    /// Continuation in WebGAL and previously compiled programs.
     pub concat: bool,
     pub auto_advance: bool,
     pub inherit_speaker: bool,

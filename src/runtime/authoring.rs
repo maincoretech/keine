@@ -1032,7 +1032,7 @@ mod tests {
         preview::reload_source(world, 1).unwrap();
         assert_eq!(preview::document_revision(world), Some(1));
         assert_eq!(
-            world.resource::<GameState>().vars.get("score"),
+            world.resource::<GameState>().vars.get("main::score"),
             Some(&Value::Int(1))
         );
         // Simulate live presentation progress that must survive a comment edit.
@@ -1159,7 +1159,7 @@ mod tests {
         );
         assert_eq!(preview::document_revision(world), Some(4));
         assert_eq!(
-            world.resource::<GameState>().vars.get("score"),
+            world.resource::<GameState>().vars.get("main::score"),
             Some(&Value::Int(1))
         );
         assert_eq!(

@@ -59,15 +59,23 @@ impl<'a> Parser<'a> {
                         .push(self.error("`alpha` must be between 0 and 1"));
                     return None;
                 }
+                let looped = self.v11_optional_bool(args, "loop", false, report)?;
+                let wait_for_finished = self.v11_optional_bool(args, "wait", !looped, report)?;
+                if looped && wait_for_finished {
+                    report
+                        .diagnostics
+                        .push(self.error("`video.play` cannot use `wait: true` with `loop: true`"));
+                    return None;
+                }
                 Some(Action::PlayVideo {
                     video: VideoSpec {
                         id: self.v11_identifier(args.first(), "video ID", report)?,
                         file: self.v11_identifier(args.get(1), "video asset", report)?,
-                        looped: self.v11_optional_bool(args, "loop", false, report)?,
+                        looped,
                         muted: self.v11_optional_bool(args, "muted", false, report)?,
                         alpha,
                         skippable: self.v11_optional_bool(args, "skippable", true, report)?,
-                        wait_for_finished: self.v11_optional_bool(args, "wait", true, report)?,
+                        wait_for_finished,
                         mode,
                     },
                 })

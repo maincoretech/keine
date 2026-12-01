@@ -72,6 +72,7 @@ scene choice {
 }
 
 scene input {
+  let player = "",
   background(day),
   sprite(hero, portrait, position: left(x: 240), layout: viewport(height: 0.85)),
   sprite(friend, portrait_alt, position: right(x: -240), layout: viewport(height: 0.85)),
@@ -209,8 +210,8 @@ scene gallery {
   background(day),
   sprite(hero, portrait, position: left(x: 240), layout: viewport(height: 0.85)),
   sprite(friend, portrait_alt, position: right(x: -240), layout: viewport(height: 0.85)),
-  gallery.unlock(cg, day, name: "Calibration day"),
-  gallery.unlock(bgm, music, name: "Calibration music"),
+  extra.unlock(cg, day, name: "Calibration day"),
+  extra.unlock(bgm, music, name: "Calibration music"),
   stage.animate(bench_gallery, duration: 8s, infinite: true, blocking: false) {
     track(camera, x) { key(time: 0ms, value: 0) }
   },

@@ -20,6 +20,9 @@ LetsGal 等兼容工程的 JSON 在编辑器中只读，需要修改剧本时先
 先从弹出的列表选资源。选角色表情会应用 Characters 中保存的站位、尺寸和转场。
 点击已有指令的资源名可搜索、预览和替换。选中对白后，点麦克风图标直接选配音。
 
+插入输入框会先声明本场景的字符串变量，再插入 `input.request`。为继承前句角色的对白选定角色时，Editor 会移除 `inherit_speaker`。
+停止音效用 `se.stop`。已有剧本的替换方式见[语法指南](language.md#语法版本与更新规则)。
+
 `⌘/Ctrl+P` 查找文件和场景，输入 `@` 只查场景；`⌘/Ctrl+Shift+F` 搜索整个工程。
 角色和素材分别在 **Characters**、**Assets** 中管理。语言、字号和布局在[设置](#设置)中调整。
 
@@ -395,7 +398,6 @@ crates/editor/src/
 补全、Block、Inspector 共用 `commands` / `fields`，字段规则不依赖 GPUI 控件。
 原生命令及舞台事件的合法字段由 Loader 的各命令族 signature/字段表定义，
 通过 `native_command_argument_names` 供 Inspector 与补全使用；新增参数只改对应命令族。
-音效统一使用 `se(asset, id: ..., loop: true, volume: ..., fade: ...)`；Inspector/补全提供 Loop、Fade 和 Fade out 字段；旧 `se.loop` 不再解析，现有剧本须改为统一写法。
 显示顺序保留，标签、候选值、分组提示与特殊控件仍归 Editor。
 `style` 及对白尾部选项也复用 Loader 的字段表。`frame` 等子行通过
 `native_child_command_argument_names(parent, child)` 按父命令查询；Inspector 与补全

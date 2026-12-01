@@ -698,6 +698,7 @@ fn split_source_ranges(source: &str, separator: char) -> Vec<Range<usize>> {
 struct TextBlockSuffix {
     voice_range: Option<Range<usize>>,
     voice_separator: Option<Range<usize>>,
+    inherit_speaker_range: Option<Range<usize>>,
     fields: Vec<SourceField>,
 }
 
@@ -718,6 +719,7 @@ fn text_block_suffix(source: &str, block: &BlockCard) -> Option<TextBlockSuffix>
     let mut result = TextBlockSuffix {
         voice_range: None,
         voice_separator: None,
+        inherit_speaker_range: None,
         fields: Vec::new(),
     };
     if tokens
@@ -746,6 +748,9 @@ fn text_block_suffix(source: &str, block: &BlockCard) -> Option<TextBlockSuffix>
             continue;
         }
         let range = start + tokens[part[2]].range.start..start + tokens[*part.last()?].range.end;
+        if text(part[0]) == "inherit_speaker" {
+            result.inherit_speaker_range = Some(start + tokens[part[0] - 1].range.start..range.end);
+        }
         result.fields.push(SourceField {
             key: text(part[0]).to_owned(),
             value: source.get(range.clone())?.to_owned(),
@@ -1210,7 +1215,7 @@ mod tests {
 
     #[test]
     fn dialogue_options_stay_on_one_block_and_survive_metadata_edits() {
-        let source = "scene start { hero: \"你好\", voice, volume: 0.4, concat: true, auto: true, inherit_speaker: true, wait(1s) }";
+        let source = "scene start { hero: \"你好\", voice, volume: 0.4, auto: true, wait(1s) }";
         let projection = EiyashouProjection::parse(source);
         assert_eq!(projection.scenes[0].blocks.len(), 2);
         assert!(projection.read_only.is_empty());
@@ -1222,6 +1227,19 @@ mod tests {
             .replace_text_block_metadata(source, start, &metadata)
             .unwrap();
         assert_eq!(edited, source.replace(", voice,", ", new_voice,"));
+
+        let source = r#"scene start { "Next", voice, inherit_speaker: true, volume: 0.4 }"#;
+        let projection = EiyashouProjection::parse(source);
+        let start = projection.scenes[0].blocks[0].source_range.start;
+        let mut metadata = projection.text_block_metadata(source, start).unwrap();
+        metadata.speaker = Some("hero".into());
+        let edited = projection
+            .replace_text_block_metadata(source, start, &metadata)
+            .unwrap();
+        assert_eq!(
+            edited,
+            r#"scene start { hero: "Next", voice, volume: 0.4 }"#
+        );
     }
 
     #[test]
@@ -1420,7 +1438,7 @@ mod tests {
 
         // Each dialogue owns its switch; standalone textbox commands and the
         // next line's ending must survive toggling the first line.
-        let source = r#"scene start { text.box(visible: false), hero: "Hi", voice, volume: 0.8, concat: true, hide(hero*, transition: fade(200ms)), "Next", text.box(visible: false, auto: true) }"#;
+        let source = r#"scene start { text.box(visible: false), hero: "Hi", voice, volume: 0.8, hide(hero*, transition: fade(200ms)), "Next", text.box(visible: false, auto: true) }"#;
         let projection = EiyashouProjection::parse(source);
         assert!(!projection.scenes[0].blocks[0].is_textbox_ending());
         let first = &projection.scenes[0].blocks[1];
@@ -1436,7 +1454,7 @@ mod tests {
                 &ending.transition,
             )
             .unwrap();
-        assert!(hidden.contains(r#"hero: "Hi", voice, volume: 0.8, concat: true"#));
+        assert!(hidden.contains(r#"hero: "Hi", voice, volume: 0.8"#));
         let projection = EiyashouProjection::parse(&hidden);
         let restored = projection
             .replace_text_lifetime(
@@ -1473,7 +1491,7 @@ mod tests {
   @intro "Hello",
   rin: "Hi",
   background(day),
-  let score = 0,
+  public let score = 0,
   score += 1,
   return
 }"#;

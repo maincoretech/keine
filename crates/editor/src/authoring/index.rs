@@ -947,12 +947,14 @@ fn index_source(
         .collect::<Vec<_>>();
     index.variables.extend(
         tokens
-            .windows(2)
+            .windows(4)
             .filter(|pair| {
-                source.get(pair[0].range.clone()) == Some("let")
-                    && pair[1].kind == NativeTokenKind::Identifier
+                source.get(pair[0].range.clone()) == Some("public")
+                    && source.get(pair[1].range.clone()) == Some("let")
+                    && pair[2].kind == NativeTokenKind::Identifier
+                    && source.get(pair[3].range.clone()) == Some("=")
             })
-            .map(|pair| (path.to_owned(), source[pair[1].range.clone()].to_owned())),
+            .map(|pair| (path.to_owned(), source[pair[2].range.clone()].to_owned())),
     );
     let lines = keine_loader::SourceLineIndex::new(source);
     let line_column = |offset| {

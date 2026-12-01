@@ -7,6 +7,7 @@
 
 mod format;
 mod v11;
+mod variables;
 pub use format::format_native_source;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -201,7 +202,7 @@ const PORTRAIT_STYLE_FIELDS: &[&str] = &[
 
 /// Named options allowed after a text literal and optional voice ID.
 pub fn native_text_argument_names() -> &'static [&'static str] {
-    &["volume", "concat", "auto", "inherit_speaker"]
+    &["volume", "auto", "inherit_speaker"]
 }
 
 /// Control statements take precedence over a lexed identifier used as a voice ID.
@@ -699,7 +700,7 @@ fn validate_action_types(
     action: &Action,
     variables: &HashMap<String, EiyashouType>,
 ) -> Result<(), String> {
-    use EiyashouScalarType::{Bool, Int};
+    use EiyashouScalarType::{Bool, Float, Int, String as Text};
     use EiyashouType::{List, Scalar};
     let validate_text = |text: &EiyashouText| {
         for part in &text.parts {
@@ -713,6 +714,26 @@ fn validate_action_types(
     };
     match action {
         Action::EiyashouSay(dialogue) => validate_text(&dialogue.text),
+        Action::RequestInput { spec } => {
+            use keine_core::InputValueType;
+            let target = variables
+                .get(&spec.variable)
+                .ok_or_else(|| format!("unknown input variable `{}`", spec.variable))?;
+            match (spec.value_type, target) {
+                (InputValueType::String, Scalar(Text))
+                | (InputValueType::Number, Scalar(Int | Float))
+                | (InputValueType::Bool, Scalar(Bool)) => Ok(()),
+                _ => Err(format!(
+                    "input type does not match variable `{}`",
+                    spec.variable
+                )),
+            }
+        }
+        Action::SystemMessage { spec } => match &spec.result_variable {
+            Some(name) if variables.get(name) == Some(&Scalar(Bool)) => Ok(()),
+            Some(name) => Err(format!("message result `{name}` must be a declared bool")),
+            None => Ok(()),
+        },
         Action::EiyashouMenu { prompt, choices } => {
             validate_text(prompt)?;
             for choice in choices {
@@ -970,6 +991,10 @@ fn action_successors<'a>(
 
 fn collect_action_reads(action: &Action, reads: &mut HashSet<String>) {
     match action {
+        Action::RequestInput { spec } => {
+            reads.insert(spec.variable.clone());
+        }
+        Action::SystemMessage { spec } => reads.extend(spec.result_variable.iter().cloned()),
         Action::EiyashouSay(dialogue) => collect_text_reads(&dialogue.text, reads),
         Action::EiyashouMenu { prompt, choices } => {
             collect_text_reads(prompt, reads);
@@ -1228,6 +1253,7 @@ struct Parser<'a> {
     document_diagnostics: Vec<Diagnostic>,
     scene_syntax: Vec<NativeSceneSyntax>,
     current_scene: String,
+    local_variables: HashMap<String, String>,
     label_counter: usize,
     loop_end_labels: Vec<String>,
     source_occurrences: HashMap<String, usize>,
@@ -1260,6 +1286,7 @@ impl<'a> Parser<'a> {
             document_diagnostics: diagnostics,
             scene_syntax: Vec::new(),
             current_scene: String::new(),
+            local_variables: HashMap::new(),
             label_counter: 0,
             loop_end_labels: Vec::new(),
             source_occurrences: HashMap::new(),
@@ -1291,6 +1318,7 @@ impl<'a> Parser<'a> {
                     .push(self.error(format!("duplicate scene name `{name}`")));
             }
             self.current_scene.clone_from(&name);
+            self.local_variables.clear();
             self.source_occurrences.clear();
             if !self.eat("{") {
                 report
@@ -1299,6 +1327,11 @@ impl<'a> Parser<'a> {
                 self.recover_top_level();
             } else {
                 self.parse_block(&mut report);
+            }
+            if !self.local_variables.is_empty() {
+                for action in &mut report.actions {
+                    variables::resolve_local_references(action, &self.local_variables);
+                }
             }
             let end = self.previous_end().max(start);
             self.scene_syntax.push(NativeSceneSyntax {
@@ -1387,7 +1420,8 @@ impl<'a> Parser<'a> {
             "choice" => return self.parse_choice(explicit_id, report),
             "if" => return self.parse_if(report),
             "loop" => return self.parse_loop(report),
-            "let" => return self.parse_let(report),
+            "let" => return self.parse_let(false, report),
+            "public" if self.eat("let") => return self.parse_let(true, report),
             "break" => return self.parse_break(report),
             "return" => {
                 self.reject_annotation(explicit_id, report);
@@ -1453,7 +1487,7 @@ impl<'a> Parser<'a> {
         let Some(text) = self.take_eiyashou_text(report) else {
             return Vec::new();
         };
-        let options = self.take_dialogue_options(report);
+        let options = self.take_dialogue_options(false, report);
         let source_id = self.source_id(explicit_id, "", &text);
         vec![Action::EiyashouSay(EiyashouDialogue {
             speaker: String::new(),
@@ -1484,7 +1518,7 @@ impl<'a> Parser<'a> {
                     self.recover_statement();
                     break;
                 };
-                let options = self.take_dialogue_options(report);
+                let options = self.take_dialogue_options(true, report);
                 let source_id = self.source_id(entry_id, &speaker, &text);
                 actions.push(Action::EiyashouSay(EiyashouDialogue {
                     speaker: speaker.clone(),
@@ -1520,7 +1554,7 @@ impl<'a> Parser<'a> {
                 .push(self.error("expected string or dialogue block after `:`"));
             return Vec::new();
         };
-        let options = self.take_dialogue_options(report);
+        let options = self.take_dialogue_options(true, report);
         let source_id = self.source_id(explicit_id, &speaker, &text);
         vec![Action::EiyashouSay(EiyashouDialogue {
             speaker,
@@ -1834,7 +1868,7 @@ impl<'a> Parser<'a> {
         self.expression_from_indices(&indices, report)
     }
 
-    fn parse_let(&mut self, report: &mut ParseReport) -> Vec<Action> {
+    fn parse_let(&mut self, public: bool, report: &mut ParseReport) -> Vec<Action> {
         let Some(name) = self.take_identifier() else {
             report
                 .diagnostics
@@ -1849,6 +1883,14 @@ impl<'a> Parser<'a> {
         }
         self.take_statement_expression(report)
             .map(|expression| {
+                let name = if public {
+                    name
+                } else {
+                    self.local_variables
+                        .entry(name)
+                        .or_insert_with_key(|name| format!("{}::{name}", self.current_scene))
+                        .clone()
+                };
                 vec![Action::EiyashouSet {
                     target: EiyashouPlace::Variable(name),
                     expression,
@@ -2284,6 +2326,12 @@ impl<'a> Parser<'a> {
             }
             "se" => {
                 let file = self.v11_identifier(first, "effect asset", report)?;
+                if file == "none" {
+                    report.diagnostics.push(
+                        self.error("use `se.stop(id)` or `se.stop(*)` to stop sound effects"),
+                    );
+                    return None;
+                }
                 let volume = self.v11_volume(&args, report)?;
                 let looped = self.checked_bool(&args, "loop", false, report)?;
                 let id = match self.named_arg(&args, "id") {
@@ -2292,13 +2340,13 @@ impl<'a> Parser<'a> {
                 };
                 let fade = self.named_duration_checked(&args, "fade", report)?;
                 let fade_out = self.named_duration_checked(&args, "fade_out", report)?;
-                if looped && (id.is_none() || file == "none") {
+                if looped && id.is_none() {
                     report
                         .diagnostics
-                        .push(self.error("looping se requires an asset and an explicit `id`"));
+                        .push(self.error("looping se requires an explicit `id`"));
                     return None;
                 }
-                if self.named_arg(&args, "fade_out").is_some() && (looped || file == "none") {
+                if self.named_arg(&args, "fade_out").is_some() && looped {
                     report
                         .diagnostics
                         .push(self.error("`fade_out` requires a non-looping effect asset"));
@@ -2311,13 +2359,12 @@ impl<'a> Parser<'a> {
                         volume,
                         id,
                     })
-                } else if file == "none"
-                    || id.is_some()
+                } else if id.is_some()
                     || self.named_arg(&args, "fade").is_some()
                     || self.named_arg(&args, "fade_out").is_some()
                 {
                     Some(Action::SoundEffect {
-                        file: (file != "none").then_some(file),
+                        file: Some(file),
                         id,
                         volume,
                         looped,
@@ -2326,7 +2373,7 @@ impl<'a> Parser<'a> {
                     })
                 } else {
                     Some(Action::Effect {
-                        file: (file != "none").then_some(file),
+                        file: Some(file),
                         volume,
                         id: None,
                     })
@@ -2481,7 +2528,7 @@ impl<'a> Parser<'a> {
         args
     }
 
-    fn take_dialogue_options(&mut self, report: &mut ParseReport) -> SayOptions {
+    fn take_dialogue_options(&mut self, has_speaker: bool, report: &mut ParseReport) -> SayOptions {
         let mut options = SayOptions {
             vocal: self.take_optional_voice(),
             ..SayOptions::default()
@@ -2535,8 +2582,10 @@ impl<'a> Parser<'a> {
                 }
             } else if let Some(value) = self.named_bool(std::slice::from_ref(&arg), &name) {
                 match name.as_str() {
-                    "concat" => options.concat = value,
                     "auto" => options.auto_advance = value,
+                    "inherit_speaker" if has_speaker => report.diagnostics.push(
+                        self.error("`inherit_speaker` requires a line without an explicit speaker"),
+                    ),
                     "inherit_speaker" => options.inherit_speaker = value,
                     _ => unreachable!(),
                 }
@@ -4090,7 +4139,7 @@ mod tests {
     #[test]
     fn unified_visual_commands_are_sparse_and_removed_spellings_fail() {
         let scenes = parse_native_scenes(
-            "scene start { sprite(hero, face, x: 20, y: 10, brightness: 0.8), sprite.transform(hero, saturation: 0.4), camera.effect(all, speed_lines_intensity: 0.3, speed_lines_radial: false), camera.move(all, x: 10, mirror_shatter_intensity: 0.2), sprite.sequence(hero) { frame(face, duration: 100ms), frame(other, duration: 200ms) }, input.request(name) }",
+            "scene start { sprite(hero, face, x: 20, y: 10, brightness: 0.8), sprite.transform(hero, saturation: 0.4), camera.effect(all, speed_lines_intensity: 0.3, speed_lines_radial: false), camera.move(all, x: 10, mirror_shatter_intensity: 0.2), sprite.sequence(hero) { frame(face, duration: 100ms), frame(other, duration: 200ms) } }",
         );
         assert!(
             errors(&scenes[0]).is_empty(),
@@ -4098,7 +4147,7 @@ mod tests {
             scenes[0].report.diagnostics
         );
         let actions = &scenes[0].report.actions;
-        assert_eq!(actions.len(), 6);
+        assert_eq!(actions.len(), 5);
         assert!(
             matches!(&actions[0], Action::SpriteVisual { action, filter } if matches!(action.as_ref(), Action::ShowSprite { transform, .. } if transform.offset_x == 20.0 && transform.offset_y == 10.0) && filter.brightness == Some(0.8))
         );
@@ -4133,23 +4182,30 @@ mod tests {
     #[test]
     fn dialogue_options_validate_without_consuming_the_next_statement() {
         let parsed = parse_native_scenes(
-            "scene start { hero: \"Hi\", voice, volume: 0.4, concat: true, auto: true, inherit_speaker: true, wait(1s) }",
+            "scene start { hero: \"Hi\", \"Again\", voice, volume: 0.4, auto: true, inherit_speaker: true, wait(1s) }",
         );
         assert!(
             parsed[0].report.diagnostics.is_empty(),
             "{:?}",
             parsed[0].report.diagnostics
         );
-        assert_eq!(parsed[0].report.actions.len(), 2);
-        let Action::EiyashouSay(dialogue) = &parsed[0].report.actions[0] else {
+        assert_eq!(parsed[0].report.actions.len(), 3);
+        let Action::EiyashouSay(dialogue) = &parsed[0].report.actions[1] else {
             panic!("dialogue")
         };
         assert_eq!(dialogue.options.volume, 0.4);
-        assert!(
-            dialogue.options.concat
-                && dialogue.options.auto_advance
-                && dialogue.options.inherit_speaker
-        );
+        assert!(dialogue.options.auto_advance && dialogue.options.inherit_speaker);
+        for invalid in [
+            r#"hero: "Hi", inherit_speaker: true"#,
+            r#"hero: { "Hi", inherit_speaker: false }"#,
+        ] {
+            let parsed = parse_native_scenes(&format!("scene start {{ {invalid} }}"));
+            assert!(
+                errors(&parsed[0])
+                    .iter()
+                    .any(|error| error.contains("explicit speaker"))
+            );
+        }
         let legacy = parse_native_scenes(
             "scene start { \"first\", auto: \"speaker named auto\", volume: { \"speaker named volume\" } }",
         );
@@ -4159,7 +4215,7 @@ mod tests {
             legacy[0].report.diagnostics
         );
         assert_eq!(legacy[0].report.actions.len(), 3);
-        for invalid in ["volume: 2", "concat: 1", "auto: true, auto: false"] {
+        for invalid in ["volume: 2", "concat: true", "auto: true, auto: false"] {
             let parsed = parse_native_scenes(&format!("scene start {{ \"Hi\", {invalid} }}"));
             assert!(
                 parsed[0]
@@ -4478,8 +4534,7 @@ scene ending { "Done" }
   text.float.hide(), text.float.configure(infinite: true),
   text.style(cinematic), scene.parallax.stop(),
   particle.hide(*, duration: 300ms), video.stop(*, fade: 300ms),
-  gallery.unlock(cg, image, name: "Artwork"),
-  input.request(player, title: "Name", confirm_text: "OK"),
+  extra.unlock(cg, image, name: "Artwork"),
   camera.bind(hero, distance: 1.5), camera.unbind(hero, distance: 1.5),
   story.end()
 }"#,
@@ -4490,35 +4545,38 @@ scene ending { "Done" }
             scenes[0].report.diagnostics
         );
         let actions = &scenes[0].report.actions;
-        assert_eq!(actions.len(), 24);
+        assert_eq!(actions.len(), 23);
         assert!(matches!(actions[0], Action::MiniAvatar { .. }));
         assert!(matches!(actions[4], Action::FilmMode { enabled: true }));
         assert!(matches!(actions[12], Action::RetractDialogue { .. }));
         assert!(matches!(
-            actions[21],
+            actions[20],
             Action::SetCameraBinding { bound: true, .. }
         ));
-        assert!(matches!(actions[23], Action::End));
+        assert!(matches!(actions[22], Action::End));
     }
 
     #[test]
-    fn extra_unlock_preserves_gallery_actions_and_reports_invalid_arguments() {
-        for kind in ["cg", "bgm"] {
+    fn extra_unlock_is_the_only_unlock_command() {
+        for (kind, expected) in [
+            ("cg", keine_core::UnlockKind::Cg),
+            ("bgm", keine_core::UnlockKind::Bgm),
+        ] {
             let extra = parse_native_scenes(&format!(
                 "scene a {{ extra.unlock({kind}, artwork, name: \"Artwork\") }}"
-            ));
-            let gallery = parse_native_scenes(&format!(
-                "scene a {{ gallery.unlock({kind}, artwork, name: \"Artwork\") }}"
             ));
             assert!(
                 errors(&extra[0]).is_empty(),
                 "{kind}: {:?}",
                 extra[0].report.diagnostics
             );
-            assert_eq!(extra[0].report.actions, gallery[0].report.actions);
-            assert!(matches!(extra[0].report.actions[0], Action::Unlock { .. }));
+            assert!(matches!(
+                extra[0].report.actions.as_slice(),
+                [Action::Unlock { kind, file, name }] if *kind == expected && file == "artwork" && name == "Artwork"
+            ));
         }
         for call in [
+            "gallery.unlock(cg, artwork, name: \"Artwork\")",
             "extra.unlock(video, artwork)",
             "extra.unlock(cg)",
             "extra.unlock(cg, artwork, name: 42)",
@@ -4551,7 +4609,8 @@ scene ending { "Done" }
         for source in [
             "scene a { se(door, volume: 2) }",
             "scene a { se(door, loop: true) }",
-            "scene a { se(none, id: rain, loop: true) }",
+            "scene a { se(none) }",
+            "scene a { se(none, id: rain, fade: 100ms) }",
             "scene a { se(door, id: rain, loop: maybe) }",
             "scene a { se(door, fade: -1s) }",
             "scene a { bgm(song, fade: -1s) }",
@@ -4628,7 +4687,7 @@ scene ending { "Done" }
     #[test]
     fn lowers_v11_visual_and_media_commands_without_changing_v1() {
         let scenes = parse_native_scenes(
-            "scene a { sprite.transform(hero, x: -24, duration: 300ms), sprite.transform(hero, alpha: 0.5), background.transform(scale_x: 1.1), sprite.transform(hero, brightness: 0.7), sprite.animate(hero, shake, duration: 300ms), sprite.transition(hero, enter: enter, duration: 300ms), se(rain_sound, id: rain, loop: true, volume: 0.5), se.stop(rain), video.play(cutscene, movie, loop: true, muted: true, alpha: 0.8, skippable: false, wait: false, mode: mixed), background(room), sprite(hero, face) }",
+            "scene a { sprite.transform(hero, x: -24, duration: 300ms), sprite.transform(hero, alpha: 0.5), background.transform(scale_x: 1.1), sprite.transform(hero, brightness: 0.7), sprite.animate(hero, shake, duration: 300ms), sprite.transition(hero, enter: enter, duration: 300ms), se(rain_sound, id: rain, loop: true, volume: 0.5), se.stop(rain), video.play(cutscene, movie, loop: true, muted: true, alpha: 0.8, skippable: false, mode: mixed), background(room), sprite(hero, face) }",
         );
         assert!(
             errors(&scenes[0]).is_empty(),
@@ -4651,16 +4710,27 @@ scene ending { "Done" }
             matches!(&actions[7], Action::SoundEffect { id: Some(id), file: None, .. } if id == "rain")
         );
         assert!(
-            matches!(&actions[8], Action::PlayVideo { video } if video.looped && video.muted && video.mode == VideoMode::Mixed)
+            matches!(&actions[8], Action::PlayVideo { video } if video.looped && !video.wait_for_finished && video.muted && video.mode == VideoMode::Mixed)
         );
         assert!(matches!(&actions[9], Action::ShowBg { .. }));
         assert!(matches!(&actions[10], Action::ShowSprite { .. }));
+        let video = parse_native_scenes("scene a { video.play(cutscene, movie) }");
+        assert!(
+            matches!(&video[0].report.actions[0], Action::PlayVideo { video } if video.wait_for_finished)
+        );
+        let invalid =
+            parse_native_scenes("scene a { video.play(cutscene, movie, loop: true, wait: true) }");
+        assert!(
+            errors(&invalid[0])
+                .iter()
+                .any(|error| error.contains("cannot use `wait: true`"))
+        );
     }
 
     #[test]
     fn lowers_v11_shell_commands_with_typed_values() {
         let scenes = parse_native_scenes(
-            r#"scene a { screen.curtain.show(color: rgba(0, 0.2, 0.4, 1), duration: 300ms), screen.curtain.hide(color: rgba(1, 1, 1, 0), duration: 300ms), text.float("Hello", x: 120, y: 240, color: rgba(1, 1, 1, 1), hold: 1s), scene.parallax(amplitude_percent: 5, scale: 1.1), particle.show(snow, snow, count: 120, wind: -4, fade_in: 200ms), ui.message(confirm, title: "Question", message: "Continue?", confirm_text: "Yes", cancel_text: "No", result: answer) }"#,
+            r#"scene a { screen.curtain.show(color: rgba(0, 0.2, 0.4, 1), duration: 300ms), screen.curtain.hide(color: rgba(1, 1, 1, 0), duration: 300ms), text.float("Hello", x: 120, y: 240, color: rgba(1, 1, 1, 1), hold: 1s), scene.parallax(amplitude_percent: 5, scale: 1.1), particle.show(snow, snow, count: 120, wind: -4, fade_in: 200ms), let answer = false, ui.message(confirm, title: "Question", message: "Continue?", confirm_text: "Yes", cancel_text: "No", result: answer) }"#,
         );
         assert!(
             errors(&scenes[0]).is_empty(),
@@ -4668,7 +4738,7 @@ scene ending { "Done" }
             scenes[0].report.diagnostics
         );
         let actions = &scenes[0].report.actions;
-        assert_eq!(actions.len(), 6);
+        assert_eq!(actions.len(), 7);
         assert!(
             matches!(actions[0], Action::Curtain { visible: true, color, .. } if color[2] == 0.4)
         );
@@ -4683,7 +4753,7 @@ scene ending { "Done" }
             matches!(&actions[4], Action::ShowParticles { effect, .. } if effect.count == 120 && effect.wind == Some(-4.0))
         );
         assert!(
-            matches!(&actions[5], Action::SystemMessage { spec } if spec.result_variable.as_deref() == Some("answer"))
+            matches!(&actions[6], Action::SystemMessage { spec } if spec.result_variable.as_deref() == Some("a::answer"))
         );
     }
 
@@ -4729,7 +4799,7 @@ scene ending { "Done" }
     #[test]
     fn lowers_rich_input_and_paragraph_style_without_legacy_wrappers() {
         let scenes = parse_native_scenes(
-            r#"scene a { input.request(age, type: number, title: "Age", description: "Years", placeholder: "18", confirm_text: "OK", required_text: "Required", required: true, min_length: 0, max_length: 3, min_value: 0, max_value: 120, step: 1, true_text: "Yes", false_text: "No"), text.paragraph.style("custom-style", typewriter_speed: 0.03, reveal_duration: 300ms, reveal_effect: smooth_rise, reveal_distance: 12, reveal_scale: 1.1, reveal_rotation: 0, reveal_blur: 0) }"#,
+            r#"scene a { let age = 0, input.request(age, type: number, title: "Age", description: "Years", placeholder: "18", confirm_text: "OK", required_text: "Required", required: true, min_length: 0, max_length: 3, min_value: 0, max_value: 120, step: 1, true_text: "Yes", false_text: "No"), text.paragraph.style("custom-style", typewriter_speed: 0.03, reveal_duration: 300ms, reveal_effect: smooth_rise, reveal_distance: 12, reveal_scale: 1.1, reveal_rotation: 0, reveal_blur: 0) }"#,
         );
         assert!(
             errors(&scenes[0]).is_empty(),
@@ -4738,11 +4808,43 @@ scene ending { "Done" }
         );
         let actions = &scenes[0].report.actions;
         assert!(
-            matches!(&actions[0], Action::RequestInput { spec } if spec.max_value == Some(120.0) && spec.max_length == 3)
+            matches!(&actions[1], Action::RequestInput { spec } if spec.variable == "a::age" && spec.max_value == Some(120.0) && spec.max_length == 3)
         );
         assert!(
-            matches!(&actions[1], Action::SetParagraphStyle { typewriter_speed: Some(speed), text_reveal: Some(reveal), .. } if *speed == 0.03 && reveal.duration == 0.3)
+            matches!(&actions[2], Action::SetParagraphStyle { typewriter_speed: Some(speed), text_reveal: Some(reveal), .. } if *speed == 0.03 && reveal.duration == 0.3)
         );
+    }
+
+    #[test]
+    fn input_and_message_results_require_initialized_variables_of_the_right_type() {
+        for (source, expected) in [
+            (r#"input.request(name)"#, "unknown input variable"),
+            (
+                r#"let name = 0, input.request(name)"#,
+                "input type does not match",
+            ),
+            (
+                r#"let answer = "", input.request(answer, type: bool)"#,
+                "input type does not match",
+            ),
+            (
+                r#"input.request(name), let name = """#,
+                "may be uninitialized",
+            ),
+            (
+                r#"let answer = 0, ui.message(confirm, title: "?", message: "?", confirm_text: "OK", cancel_text: "Cancel", result: answer)"#,
+                "must be a declared bool",
+            ),
+        ] {
+            let parsed = parse_native_scenes(&format!("scene start {{ {source} }}"));
+            assert!(
+                errors(&parsed[0])
+                    .iter()
+                    .any(|error| error.contains(expected)),
+                "{source}: {:?}",
+                parsed[0].report.diagnostics
+            );
+        }
     }
 
     #[test]
@@ -4884,7 +4986,7 @@ scene ending { "Done" }
         assert!(matches!(
             &interpolation[0].report.actions[1],
             Action::EiyashouSay(dialogue)
-                if matches!(dialogue.text.parts.as_slice(), [EiyashouTextPart::Literal(prefix), EiyashouTextPart::Expression(EiyashouExpr::Variable(name))] if prefix == "value " && name == "amount")
+                if matches!(dialogue.text.parts.as_slice(), [EiyashouTextPart::Literal(prefix), EiyashouTextPart::Expression(EiyashouExpr::Variable(name))] if prefix == "value " && name == "a::amount")
         ));
     }
 
@@ -4913,7 +5015,7 @@ scene ending { "Done" }
 scene start {
   let score = 0,
   let items = list(string),
-  let removed = "",
+  public let removed = "",
   items.append("key"),
   if ((score == 0) and ("key" in items)) {
     score += 1

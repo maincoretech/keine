@@ -75,11 +75,17 @@ pub(in crate::app) fn block_card_summary(kind: &BlockKind, source: &str, line: u
         | BlockKind::Loop
         | BlockKind::Control => String::new(),
         BlockKind::ChoiceOption => first_quoted_text(source).unwrap_or_default(),
-        BlockKind::Declaration => source
-            .strip_prefix("let ")
-            .and_then(|tail| tail.split_whitespace().next())
-            .unwrap_or_default()
-            .to_owned(),
+        BlockKind::Declaration => {
+            let mut words = source.split_whitespace();
+            match words.next() {
+                Some("let") => words.next().unwrap_or_default().to_owned(),
+                Some("public") => words
+                    .nth(1)
+                    .map(|name| format!("public {name}"))
+                    .unwrap_or_default(),
+                _ => String::new(),
+            }
+        }
         BlockKind::Assignment => source
             .split_whitespace()
             .next()

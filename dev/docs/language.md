@@ -62,7 +62,15 @@ cargo dev /path/to/my-first-story
 ## 语法版本与更新规则
 
 本文对应 `script.version: 2`，省略版本时也使用 2；显式填写旧版本会报错。
-旧命令不保留别名，例如循环音效应写为 `se(asset, id: ..., loop: true)`，不再使用 `se.loop`。
+
+| 已有剧本 | 更新写法 |
+| --- | --- |
+| 其他场景也读写的 `let` | 声明改为 `public let`，确保每条访问路径都先执行声明 |
+| `se(none, fade: 300ms)` | `se.stop(*, fade: 300ms)`。只停一个实例时把 `*` 换成原来的 `id` |
+| `video.play(op, opening, loop: true, wait: true)` | `video.play(op, opening, loop: true)` |
+| 显式角色后带 `inherit_speaker` | 保留角色名，去掉 `inherit_speaker`。若要沿用前句角色，省略角色名并写 `inherit_speaker: true` |
+| 输入框或确认框直接写入未声明的变量 | 在命令前声明并初始化接收变量。确认框用 `let accepted = false` |
+| `gallery.unlock(...)` | 改为 `extra.unlock(...)`，沿用原参数 |
 
 `sprite.update`、transform 和 camera 的局部修改会保留未填写字段的当前值；
 创建对象时才使用默认值。脚本会转换为引擎指令，编辑器始终修改原始脚本。
@@ -187,11 +195,12 @@ scene start {
 ├── id: "对白" / "旁白"；id: { "第一句", "第二句" }
 │   ├── 每条字符串单独等待推进；可在后面加一个 voices 资源 ID
 │   │   └── return / break 保留为控制语句，不作为语音 ID
-│   ├── 尾部可选 volume: 0–1、concat: bool、auto: bool、inherit_speaker: bool
-│   │   └── 默认 1 / false / false / false；concat 拼接前句，inherit_speaker 沿用前句角色
+│   ├── 尾部可选 volume: 0–1、auto: bool、inherit_speaker: bool
+│   │   └── 默认 1 / false / false；inherit_speaker 只用于省略角色名的句子，沿用前句的角色名和颜色
 │   ├── @source_id 前置注解可赋稳定源身份；没有时由语义内容派生
+│   ├── [wait] 在同句打字中等待玩家确认
 │   └── [wait=N] 在同句打字中等待 N 毫秒，相邻标记累加，不占字形位置
-├── let name = value：全项目一处声明，只在尚未初始化时初始化
+├── let name = value：场景内可用；public let name = value：跨场景共享
 ├── 赋值 = / += / -= / *= / /= / %=；无 ++ / --
 ├── if (bool) { ... } else if (bool) { ... } else { ... }
 ├── loop { ... } / break：最近一层；无 while / for / continue
@@ -205,6 +214,28 @@ scene start {
 表达式支持算术、比较、`and/or/not`、list 索引、`in`；混合比较/逻辑类别使用括号。
 `/` 为实数除法，`%` 仅整数；除零、溢出、越界报错。
 字符串使用双引号、转义与 `${纯表达式}`；list 不可直接插值。
+
+`let` 在整个当前场景内可见。每个场景可以独立声明 `enabled`，
+同一个场景内只声明一次。`if`、`loop` 和选项体沿用所在场景的作用域。
+同名时优先使用场景变量。`public let` 的名字在工程里唯一，
+其他场景只能在执行过它的声明之后读写它。
+
+```shou
+scene start {
+  public let trust = 0,
+  let enabled = false,
+  enabled = not enabled,
+  goto(other)
+}
+scene other {
+  let enabled = true,
+  trust += 1,
+  "信任度：${trust}，本场景开关：${enabled}。"
+}
+```
+
+两种声明都只初始化一次，重访场景时保留值。需要每次进入都恢复默认值时，紧跟一条显式赋值。
+
 列表修改是 statement：`items.append(x)`、`remove(x)`、`clear()`、`insert(index, x)`，
 `pop(items, into: declared_variable)` 或 `pop(items, index, into: declared_variable)`。
 空列表/越界 pop 不修改目标变量。列表方法不是可嵌入插值的表达式。
@@ -237,7 +268,7 @@ scene start {
 
 ```text
 scene name { ... }
-├── 基础：对白、旁白、choice、if、loop、let/赋值、列表方法、goto、call、return、wait
+├── 基础：对白、旁白、choice、if、loop、let/public let/赋值、列表方法、goto、call、return、wait
 ├── 剧情与文字
 │   ├── story.end()
 │   ├── text.box(visible: bool, auto: bool)
@@ -314,7 +345,6 @@ scene name { ... }
 `extra.unlock(bgm, music, name: "Track")` 将音乐加入鉴赏列表。
 资源必须是对应类型的已声明 ID；`name` 必须提供，作为鉴赏页显示名称。
 解锁按资源去重，后续调用可更新显示名；解锁持久化独立于存档回滚。
-新补全和插入使用 `extra.unlock`；已有 `gallery.unlock` 使用同一规则继续读取。
 
 可在 `config.yaml` 中指定鉴赏顺序（可省略）：
 
@@ -360,7 +390,7 @@ sprite.focus.configure(...)
 ├── characters 是 stage sprite/角色 ID 列表，不创建另一种 portrait 对象
 ├── 配置一次后自动跟随对白角色，旁白自动使用 narration；无需逐句 sprite.focus(none)
 │   └── characters.yaml 角色键与 sprite ID 一致；objects.yaml 的运行时别名由 Loader 解析
-│       inherit_speaker 或无角色的 concat 延续上一句聚焦；显式 sprite.focus 可覆盖紧接着的一句
+│       不带角色名的句子可用 inherit_speaker 延续上一句聚焦；sprite.focus 可覆盖紧接的一句
 ├── speaking、others、narration 均为 style(...)
 │   └── 各有 scale、brightness、saturation、contrast、blur、alpha 六个可选字段
 └── Block Inspector 将三组 style 的字段分别编辑，写回原有 style(...) 源码
@@ -395,17 +425,36 @@ text.retract(source: "原文", keep: "保留前缀")
     ├── Inspector 编辑 Full text / Keep prefix；Enter 提交、Shift+Enter 换行
     ├── Replay 使用现有 Engine seek/show；不会把动画替换为静态截断
     └── Text Ending 关联只处理 text.box / hide，不吸收退格步骤
-
-input.request(...)
-├── 可只写 input.request(variable)；默认 string，其他字段沿用引擎默认值
-├── type、title、description、placeholder、confirm_text、required_text、required
-├── min_length、max_length、min_value、max_value、step
-└── true_text、false_text
 ```
 
 `sprite.select.when` 使用严格 Eiyashou bool 表达式，运行时也按严格类型求值。`sprite.select` 的变量未赋值时使用 `default` 资源。`sprite.animate` 与 `sprite.transition` 的内建 preset 可写标识符；自定义 preset 写带引号的 ID。`text.style` 与段落 style 的自定义 ID 也可写带引号的字符串。
 
-`se.stop(id, fade: 200ms)` 按 ID 淡出并停止单次或循环音效；`se.stop(*, fade: 500ms)` 淡出所有音效，省略 fade 则立即停止。`hide(prefix*)` 匹配所有相同前缀的立绘 ID；`hide(*)` 匹配全部。此处的 `*` 不泛化到其他命令参数。
+`hide(prefix*)` 匹配所有相同前缀的立绘 ID，`hide(*)` 匹配全部。通配符由命令各自定义。
+
+## 输入与确认框
+
+`input.request` 默认 `type: string`。接收变量必须先初始化，并与输入类型匹配。
+
+| 输入类型 | 接收变量类型 | 对应字段 |
+| --- | --- | --- |
+| `string` | `string` | `min_length`、`max_length` |
+| `number` | `int` 或 `float` | `min_value`、`max_value`、`step` |
+| `bool` | `bool` | `true_text`、`false_text` |
+
+共用字段包括 `title`、`description`、`placeholder`、`confirm_text`、`required_text`、`required`。
+`ui.message` 用 `confirm` 显示确认和取消，用 `alert` 显示通知。四个文本字段均必填。可选的 `result`
+写入已初始化的 `bool` 变量，确认时写 `true`，取消时写 `false`。
+
+```shou
+scene start {
+  let name = "",
+  let accepted = false,
+  input.request(name, title: "怎么称呼？"),
+  ui.message(confirm, title: "确认", message: "使用这个名字？",
+    confirm_text: "使用", cancel_text: "取消", result: accepted),
+  if (accepted) { "你好，${name}。" }
+}
+```
 
 ## 音效的播放与停止
 
@@ -413,14 +462,14 @@ input.request(...)
 se(click, fade: 100ms, fade_out: 200ms),
 se(rain_sound, id: rain, loop: true, volume: 0.6, fade: 450ms),
 se.stop(rain, fade: 350ms),
-se.stop(*, fade: 500ms),
+se.stop(*, fade: 500ms)
 ```
 
-- 统一以资源为第一个参数；`id`、`loop`、`volume`、`fade`、`fade_out` 为命名参数，顺序任意。`loop: true` 必须提供 ID，不能与 `none` 同用。
+- `se` 的第一个参数是音效资源。`id`、`loop`、`volume`、`fade`、`fade_out` 为命名参数，顺序任意。`loop: true` 必须提供 ID。
 - 播放时 `fade` 是淡入；停止时是淡出；省略或 `0ms` 表示立即。淡入从实际音频播放开始计时，加载等待和暂停不消耗淡入时间。
 - 单次音效的 `fade_out` 在自然结尾前按解码样本渐隐，省略则保留原音频结尾；只能用于非循环资源。尾部长度超过音频长度时覆盖整个音频，不截断样本。生产 Opus 的时长来自资源元数据；开发用音频若解码器无法提供时长，会警告并保留原音频。
 - 单次音效也可以有 ID，用于提前停止。同 ID 循环音效换资源或音量时，旧音效保持播放，等新音效实际准备好后按新 `fade` 交叉淡入淡出；新音效暂停时不触发切换。显式停止仍可清理暂停或尚未加载的音效。
-- `se(none, fade: ...)` 同样停止全部音效；`se.stop(id | *, fade: ...)` 是明确的停止写法。停止与随后播放在同一帧发生时保留剧本顺序。
+- 用 `se.stop(id)` 停止指定音效，用 `se.stop(*)` 停止全部音效。两种写法都可加 `fade`。停止与随后播放在同一帧发生时保留剧本顺序。
 - 旧 `se.loop(id, asset, ...)` 会报错，必须改为 `se(asset, id: id, loop: true, ...)`；迁移输出、Editor 插入、补全和 Inspector 均使用统一写法。
 
 ## 默认值与补间
@@ -432,8 +481,9 @@ se.stop(*, fade: 500ms),
 ├── hide(id | prefix* | *)：前缀或全部立绘共用 hide
 ├── move：省略 duration 为瞬移；easing 为 linear / ease_in / ease_out / ease_in_out
 ├── bgm(asset, volume: 1, fade: 0ms, loop: true)：新曲 crossfade；bgm(none, fade: ...) 停止
-├── se(asset, id: optional_id, loop: false, volume: 1, fade: 0ms, fade_out: 0ms)：循环需显式 ID；ID 本身不使其循环；se(none) 停止全部音效
-└── video(asset, skippable: true)：简写，非循环、fullscreen、阻塞到完成/跳过；video.play(id, asset, ...) 用于带 ID 的视频层
+├── se(asset, id: optional_id, loop: false, volume: 1, fade: 0ms, fade_out: 0ms)：循环需显式 ID；se.stop(*) 停止全部音效
+└── video(asset, skippable: true)：简写，非循环、fullscreen、阻塞到完成/跳过
+    └── video.play(id, asset, ...)：非循环默认 wait: true，循环默认 wait: false；loop: true 与 wait: true 同用会报错
 过渡与补间
 ├── background / sprite / hide：blocking 默认 true；false 允许过渡时继续
 ├── camera.move 可同时设置变换、特效与 shake: shake(amplitude: 4, frequency: 2)，仍为一个原子 Action / Block

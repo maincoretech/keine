@@ -1,5 +1,5 @@
 //! Whitespace-only formatting shared by migration and the native Editor.
-use super::{NativeTokenKind as Kind, lex};
+use super::{NativeTokenKind as Kind, lex, native_text_argument_names};
 
 /// Two-space indentation and 100-column call wrapping. Invalid/incomplete
 /// lexical input is left to the author; strings and comments remain byte exact.
@@ -99,10 +99,8 @@ pub fn format_native_source(source: &str) -> Option<String> {
                 let dialogue_tail = next.is_some_and(|next| next.kind == Kind::Identifier)
                     && ((matches!(after, Some("," | "}"))
                         && !matches!(text(i + 1), "return" | "break"))
-                        || (matches!(
-                            text(i + 1),
-                            "volume" | "concat" | "auto" | "inherit_speaker"
-                        ) && after == Some(":")));
+                        || (native_text_argument_names().contains(&text(i + 1))
+                            && after == Some(":")));
                 if let Some(frame) = frames.last_mut()
                     && frame.multiline
                     && !(frame.block && frame.dialogue && dialogue_tail)
