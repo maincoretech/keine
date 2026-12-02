@@ -9,10 +9,7 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor, PrimaryWindow, WindowMode
 use bevy::winit::WINIT_WINDOWS;
 use serde::{Deserialize, Serialize};
 
-use super::preview::AuthoringPreviewSession;
-use super::resources::{
-    EditorSyncSession, PersistenceDisabled, PersistenceRoot, writable_runtime_session,
-};
+use super::resources::{PersistenceDisabled, PersistenceRoot};
 
 const VERSION: u32 = 1;
 const MAX_BYTES: usize = 1024;
@@ -239,13 +236,9 @@ fn persist_on_exit(
     mut exits: MessageReader<AppExit>,
     memory: Res<WindowMemory>,
     root: Res<PersistenceRoot>,
-    editor: Option<Res<EditorSyncSession>>,
-    preview: Option<Res<AuthoringPreviewSession>>,
     disabled: Option<Res<PersistenceDisabled>>,
 ) {
-    if exits.read().next().is_none()
-        || !writable_runtime_session(editor.is_some(), preview.is_some(), disabled.is_some())
-    {
+    if exits.read().next().is_none() || disabled.is_some() {
         return;
     }
     let Some(bounds) = memory.bounds.as_ref().filter(|bounds| bounds.valid()) else {
@@ -328,8 +321,8 @@ mod tests {
     }
 
     #[test]
-    fn exit_persistence_respects_benchmark_and_read_only_session_boundaries() {
-        for (disabled, read_only) in [(false, false), (true, false), (false, true)] {
+    fn exit_persistence_respects_disabled_sessions() {
+        for disabled in [false, true] {
             let root = temporary_root();
             let bounds = WindowBounds {
                 version: VERSION,
@@ -351,15 +344,9 @@ mod tests {
             if disabled {
                 app.insert_resource(PersistenceDisabled);
             }
-            if read_only {
-                app.insert_resource(EditorSyncSession);
-            }
             app.world_mut().write_message(AppExit::Success);
             app.update();
-            assert_eq!(
-                WindowBounds::load(&root),
-                (!disabled && !read_only).then_some(bounds)
-            );
+            assert_eq!(WindowBounds::load(&root), (!disabled).then_some(bounds));
             if root.exists() {
                 std::fs::remove_dir_all(root).unwrap();
             }

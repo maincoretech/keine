@@ -51,7 +51,11 @@ struct SearchHit {
 }
 
 enum SearchRow {
-    File(PathBuf, usize),
+    File {
+        first_hit: usize,
+        count: usize,
+        disclosure: f32,
+    },
     Hit(usize),
 }
 
@@ -236,15 +240,7 @@ impl WorkbenchPanel {
                     let projection = cx
                         .global::<EditorDocuments>()
                         .projection(&root, &hit.path, source);
-                    let column = source[..hit.range.start]
-                        .rsplit('\n')
-                        .next()
-                        .unwrap_or("")
-                        .chars()
-                        .count();
-                    if let Some((_, block)) =
-                        block_at_position(&projection, source, hit.line, column)
-                    {
+                    if let Some((_, block)) = block_at_offset(&projection, hit.range.start) {
                         panel.select_current_block(block.source_range.start, cx);
                         panel.document.block_scroll_pending = true;
                         panel.focus.focus(window, cx);
@@ -393,7 +389,7 @@ impl WorkbenchPanel {
         let case_sensitive = search.case_sensitive;
         let replacing = search.replacing;
         let replacement_input = search.replacement.clone();
-        let replacement = replacement_input.read(cx).value().to_string();
+        let replacement = replacement_input.read(cx).value();
         let row_height = if replacing { 48. } else { ROW_HEIGHT };
         let included = search
             .results
@@ -430,7 +426,6 @@ impl WorkbenchPanel {
             )
         };
         let mut rows = Vec::new();
-        let mut reveals = HashMap::new();
         let mut progresses = Vec::new();
         let mut start = 0;
         while start < search.results.hits.len() {
@@ -446,8 +441,11 @@ impl WorkbenchPanel {
                 window,
                 cx,
             );
-            reveals.insert(path.clone(), progress);
-            rows.push(SearchRow::File(path.clone(), end - start));
+            rows.push(SearchRow::File {
+                first_hit: start,
+                count: end - start,
+                disclosure: progress,
+            });
             progresses.push(1.);
             if progress > 0. {
                 rows.extend((start..end).map(SearchRow::Hit));
@@ -479,8 +477,12 @@ impl WorkbenchPanel {
                     .iter()
                     .enumerate()
                     .map(|(row, result)| match result {
-                        SearchRow::File(path, count) => {
-                            let path = path.clone();
+                        SearchRow::File {
+                            first_hit,
+                            count,
+                            disclosure,
+                        } => {
+                            let path = search.results.hits[*first_hit].path.clone();
                             div()
                                 .id(("search-file", first + row))
                                 .h(px(ROW_HEIGHT))
@@ -493,7 +495,7 @@ impl WorkbenchPanel {
                                 .text_color(rgb(MUTED))
                                 .cursor_pointer()
                                 .hover(|style| style.bg(rgb(SURFACE)))
-                                .child(disclosure_chevron(reveals[&path]))
+                                .child(disclosure_chevron(*disclosure))
                                 .child(
                                     div()
                                         .flex_1()
@@ -526,10 +528,6 @@ impl WorkbenchPanel {
                                         ..Default::default()
                                     },
                                 )]);
-                            let mut after = hit.preview.to_string();
-                            if replacing {
-                                after.replace_range(hit.highlight.clone(), &replacement);
-                            }
                             let checked = !search.excluded.contains(&index);
                             let hit_row = div()
                                 .id(("search-hit", index))
@@ -599,6 +597,9 @@ impl WorkbenchPanel {
                                             div().whitespace_nowrap().overflow_hidden().child(text),
                                         )
                                         .when(replacing, |this| {
+                                            let mut after = hit.preview.to_string();
+                                            after
+                                                .replace_range(hit.highlight.clone(), &replacement);
                                             this.child(
                                                 div()
                                                     .whitespace_nowrap()
@@ -636,10 +637,16 @@ impl WorkbenchPanel {
                 if search.replacement.read(cx).focus_handle(cx).is_focused(window) { return; }
                 match event.keystroke.key.as_str() {
                     "down" | "up" if !search.results.hits.is_empty() => {
-                        let eligible = search.results.hits.iter().enumerate().filter(|(_, hit)| !search.collapsed.contains(&hit.path)).map(|(index, _)| index).collect::<Vec<_>>();
-                        let next = if event.keystroke.key == "down" { eligible.iter().find(|index| **index > search.selected) } else { eligible.iter().rev().find(|index| **index < search.selected) };
+                        let mut eligible = search.results.hits.iter().enumerate()
+                            .filter(|(_, hit)| !search.collapsed.contains(&hit.path))
+                            .map(|(index, _)| index);
+                        let next = if event.keystroke.key == "down" {
+                            eligible.find(|index| *index > search.selected)
+                        } else {
+                            eligible.rfind(|index| *index < search.selected)
+                        };
                         let Some(next) = next else { return; };
-                        search.selected = *next;
+                        search.selected = next;
                         // Keep the selected result in the visible window, including file headers.
                         let row = rows.iter().position(|row| matches!(row, SearchRow::Hit(index) if *index == search.selected)).unwrap_or(0);
                         let visible = f32::from(panel.view_scroll.bounds().size.height);

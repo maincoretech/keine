@@ -99,27 +99,36 @@ impl WorkbenchPanel {
             return;
         }
         let kinds = self.filtered_picker_kinds(cx);
-        let viewport = self.picker.picker_scroll.bounds();
-        let bounds = self.picker.picker_row_bounds.borrow();
-        let bases = kinds
-            .iter()
-            .filter_map(|kind| {
-                let id = picker_item_id(*kind);
-                bounds.get(&id).map(|bounds| {
-                    (
-                        id,
-                        f32::from(
-                            bounds.top() - viewport.top() - self.picker.picker_scroll.offset().y,
-                        ),
-                    )
+        let category = self.picker.block_picker_category;
+        let settling = self.picker.picker_drag.take().filter(|previous| {
+            previous.settling
+                && previous.category == category
+                && previous
+                    .ordered()
+                    .into_iter()
+                    .eq(kinds.iter().copied().map(picker_item_id))
+        });
+        let (bases, motion) = if let Some(previous) = settling {
+            // The painted rows may still be between slots after the last drop.
+            (previous.bases, previous.motion)
+        } else {
+            let viewport = self.picker.picker_scroll.bounds();
+            let scroll = self.picker.picker_scroll.offset();
+            let bounds = self.picker.picker_row_bounds.borrow();
+            let bases = kinds
+                .iter()
+                .filter_map(|kind| {
+                    let id = picker_item_id(*kind);
+                    let top = bounds.get(&id)?.top() - viewport.top() - scroll.y;
+                    Some((id, f32::from(top)))
                 })
-            })
-            .collect::<HashMap<_, _>>();
-        // Start only after every row has an actual layout, just like Blocks.
-        if bases.len() != kinds.len() {
-            return;
-        }
-        drop(bounds);
+                .collect::<HashMap<_, _>>();
+            if bases.len() != kinds.len() {
+                return;
+            }
+            let motion = PositionMotion::new(bases.clone());
+            (bases, motion)
+        };
         self.picker.picker_drag = Some(PickerDragSession {
             token: drag.token.clone(),
             source: picker_item_id(drag.kind),
@@ -128,9 +137,9 @@ impl WorkbenchPanel {
                 .global::<EditorDocuments>()
                 .block_picker_preferences()
                 .clone(),
-            category: self.picker.block_picker_category,
+            category,
             target: None,
-            motion: PositionMotion::new(bases.clone()),
+            motion,
             bases,
             settling: false,
             pointer: None,
@@ -441,22 +450,32 @@ mod tests {
                 .block_picker_preferences()
                 .clone()
         });
-        let (start, target) = panel.read_with(cx, |panel, _| {
-            let bounds = panel.picker.picker_row_bounds.borrow();
-            let first = bounds[&picker_item_id(InsertKind::Narration)];
-            let target = bounds[&picker_item_id(InsertKind::Bgm)];
-            (
-                point(first.left() + px(17.), first.top() + px(17.)),
-                point(target.left() + px(17.), target.top() + px(28.)),
-            )
+        let row_point = |kind, y, cx: &mut VisualTestContext| {
+            panel.read_with(cx, |panel, _| {
+                let bounds = panel.picker.picker_row_bounds.borrow()[&picker_item_id(kind)];
+                point(bounds.left() + px(17.), bounds.top() + px(y))
+            })
+        };
+        let start_drag = |kind, cx: &mut VisualTestContext| {
+            let start = row_point(kind, 17., cx);
+            cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+            cx.simulate_mouse_move(
+                start + point(px(12.), px(0.)),
+                MouseButton::Left,
+                Modifiers::default(),
+            );
+            cx.run_until_parked();
+            assert!(panel.read_with(cx, |panel, _| {
+                panel.picker.picker_drag.as_ref().is_some_and(|session| {
+                    !session.settling && session.source == picker_item_id(kind)
+                })
+            }));
+        };
+        start_drag(InsertKind::Narration, cx);
+        let first_slot = panel.read_with(cx, |panel, _| {
+            panel.picker.picker_drag.as_ref().unwrap().bases[&picker_item_id(InsertKind::Narration)]
         });
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.simulate_mouse_move(
-            start + point(px(12.), px(0.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.run_until_parked();
+        let target = row_point(InsertKind::Bgm, 28., cx);
         cx.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
         assert!(panel.read_with(cx, |panel, _| {
@@ -488,18 +507,11 @@ mod tests {
         // Customization must never invoke the script insertion action.
         cx.simulate_click(target, Modifiers::default());
         cx.run_until_parked();
-        let start = panel.read_with(cx, |panel, _| {
-            let bounds =
-                panel.picker.picker_row_bounds.borrow()[&picker_item_id(InsertKind::Dialogue)];
-            point(bounds.left() + px(17.), bounds.top() + px(17.))
+        start_drag(InsertKind::Effect, cx);
+        panel.read_with(cx, |panel, _| {
+            let session = panel.picker.picker_drag.as_ref().unwrap();
+            assert!((session.bases[&picker_item_id(InsertKind::Dialogue)] - first_slot).abs() < 1.);
         });
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.simulate_mouse_move(
-            start + point(px(12.), px(0.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.run_until_parked();
         let outside = point(px(1.), px(1.));
         cx.simulate_mouse_move(outside, MouseButton::Left, Modifiers::default());
         cx.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
@@ -512,23 +524,20 @@ mod tests {
             saved
         );
         // Changing the category immediately before a drop invalidates the transaction.
-        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
-        cx.simulate_mouse_move(
-            start + point(px(12.), px(0.)),
-            MouseButton::Left,
-            Modifiers::default(),
-        );
-        cx.run_until_parked();
+        start_drag(InsertKind::Effect, cx);
+        let target = row_point(InsertKind::Figure, 28., cx);
         cx.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
         cx.run_until_parked();
         cx.update(|window, cx| {
             panel.update(cx, |panel, cx| {
-                let token = panel.picker.picker_drag.as_ref().unwrap().token.clone();
+                let session = panel.picker.picker_drag.as_ref().unwrap();
+                assert!(session.target.is_some());
+                let token = session.token.clone();
                 panel.picker.block_picker_category = Some("Text");
                 panel.drop_picker_drag(
                     &PickerDrag {
                         token,
-                        kind: InsertKind::Dialogue,
+                        kind: InsertKind::Effect,
                     },
                     window,
                     cx,

@@ -14,8 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 use keine_core::config::GameConfig;
 use keine_loader::{
-    ContentProject, DiagnosticLevel, LoaderRegistry, MAX_SOURCE_FILE_BYTES, ResourceRef,
-    load_project_with, load_scenes_with,
+    AdaptedProject, ContentProject, DiagnosticLevel, LoaderRegistry, MAX_SOURCE_FILE_BYTES,
+    ResourceRef, load_scenes_with,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,9 +50,11 @@ pub(crate) fn run(
     let project_path = project_path
         .canonicalize()
         .with_context(|| format!("failed to resolve project path {}", project_path.display()))?;
-    let (config, content) = open_project(&project_path, loader)?;
+    let AdaptedProject {
+        config, content, ..
+    } = loader.open_project_or_directory(&project_path)?;
     let languages = loader
-        .languages(&config.adapter.script)
+        .languages_for_project(&content, &config.adapter.script)
         .context("failed to select script adapter")?;
     let scenes = load_scenes_with(&content, &languages)
         .context("failed to load project scenes before migration")?;
@@ -157,24 +159,6 @@ fn normalize_extension(value: &str) -> Result<String> {
         anyhow::bail!("invalid extension {value:?}; use letters and digits without a path");
     }
     Ok(value.to_ascii_lowercase())
-}
-
-fn open_project(root: &Path, loader: &LoaderRegistry) -> Result<(GameConfig, ContentProject)> {
-    if let Some(project) = loader.open_project(root)? {
-        return Ok((project.config, project.content));
-    }
-    let config_path = root.join("config.yaml");
-    let bytes = crate::storage::read_limited(
-        &config_path,
-        crate::runtime::bootstrap::MAX_PROJECT_CONFIG_BYTES,
-    )
-    .with_context(|| format!("failed to read {}", config_path.display()))?;
-    let yaml = std::str::from_utf8(&bytes)
-        .with_context(|| format!("project config is not UTF-8: {}", config_path.display()))?;
-    let config = GameConfig::from_yaml(yaml)
-        .with_context(|| format!("invalid project config {}", config_path.display()))?;
-    let content = load_project_with(root, &config.adapter.asset, loader)?;
-    Ok((config, content))
 }
 
 struct AssetReplacements {
@@ -920,8 +904,10 @@ fn validate_after_apply(
     rules: &[ExtensionRule],
     replacements: &BTreeMap<String, String>,
 ) -> Result<()> {
-    let (config, content) = open_project(root, loader)?;
-    let languages = loader.languages(&config.adapter.script)?;
+    let AdaptedProject {
+        config, content, ..
+    } = loader.open_project_or_directory(root)?;
+    let languages = loader.languages_for_project(&content, &config.adapter.script)?;
     let scenes = load_scenes_with(&content, &languages)?;
     for scene in &scenes {
         for diagnostic in &scene.diagnostics {

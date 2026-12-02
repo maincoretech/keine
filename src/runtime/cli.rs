@@ -119,7 +119,6 @@ pub(super) enum CliCommand {
     Run {
         project: PathBuf,
         mode: InteractiveMode,
-        editor_sync: bool,
     },
 }
 
@@ -156,7 +155,7 @@ const COMMANDS: &[CommandHelp] = &[
     #[cfg(feature = "hot-reload")]
     CommandHelp {
         name: "dev",
-        args: "<project> [--sync]",
+        args: "<project>",
         summary: "Run with hot reload",
     },
     #[cfg(feature = "publisher")]
@@ -431,29 +430,15 @@ fn packaged_project_path(executable: &Path) -> PathBuf {
 }
 
 fn run(project: PathBuf, mode: InteractiveMode) -> CliCommand {
-    CliCommand::Run {
-        project,
-        mode,
-        editor_sync: false,
-    }
+    CliCommand::Run { project, mode }
 }
 
 #[cfg(feature = "hot-reload")]
 fn parse_development(args: &[OsString]) -> Result<CliCommand> {
-    let project = required_path(args, 1, "keine dev <project> [--sync]")?;
-    let mut editor_sync = false;
-    for argument in &args[2..] {
-        if argument == "--sync" && !editor_sync {
-            editor_sync = true;
-        } else {
-            anyhow::bail!("unexpected argument {argument:?}; usage: keine dev <project> [--sync]");
-        }
-    }
-    Ok(CliCommand::Run {
-        project,
-        mode: InteractiveMode::Development,
-        editor_sync,
-    })
+    const USAGE: &str = "keine dev <project>";
+    let project = required_path(args, 1, USAGE)?;
+    require_no_extra_args(args, 2, USAGE)?;
+    Ok(run(project, InteractiveMode::Development))
 }
 
 fn parse_perf(args: &[OsString]) -> Result<CliCommand> {
@@ -687,7 +672,7 @@ fn print_help() {
     let cargo = cargo_invocation();
     let prefix = if cargo { "cargo" } else { "keine" };
     println!("Kēne {VERSION}");
-    println!("A native visual-novel engine with WebGAL and LetsGal compatibility.");
+    println!("A native visual-novel engine.");
     println!("\nUsage: {prefix} <command> [args]\n\nCommands:");
     for command in COMMANDS {
         println!("  {}", command_usage(command, cargo));

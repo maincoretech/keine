@@ -81,7 +81,7 @@ pub(crate) fn run(source: &Path, target: &Path, loader: &LoaderRegistry) -> Resu
         bail!("source project already uses Eiyashou");
     }
     let languages = loader
-        .languages(&opened.config.adapter.script)
+        .languages_for_project(&opened.content, &opened.config.adapter.script)
         .context("failed to select source script adapter")?;
     let mut scenes = keine_loader::load_scenes_with(&opened.content, &languages)
         .context("failed to compile source project")?;
@@ -543,7 +543,8 @@ fn write_project(
     fs::write(stage.join("config.yaml"), noyalib::to_string(&config)?)?;
 
     let migrated = open_project(stage, loader).context("failed to reopen migrated project")?;
-    let languages = loader.languages(&migrated.config.adapter.script)?;
+    let languages =
+        loader.languages_for_project(&migrated.content, &migrated.config.adapter.script)?;
     let report = validate_project(&migrated.config, &migrated.content, &languages)?;
     if report.errors > 0 {
         let details = report

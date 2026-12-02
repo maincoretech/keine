@@ -12,11 +12,7 @@ use bevy::prelude::*;
 use keine_core::{PersistenceSafety, State};
 use keine_loader::{SavedState, StoreAdapter, StoreStatus};
 
-use crate::runtime::preview::AuthoringPreviewSession;
-use crate::runtime::resources::{
-    EditorSyncSession, GameState, PersistenceDisabled, PersistenceRoot, StoreCodec,
-    writable_runtime_session,
-};
+use crate::runtime::resources::{GameState, PersistenceDisabled, PersistenceRoot, StoreCodec};
 
 pub const QUICK_SAVE_SLOT: u32 = 0;
 pub use keine_loader::StoreMetadata as SaveMetadata;
@@ -291,17 +287,11 @@ pub(crate) struct QuickSaveExitContext<'w> {
     store: Res<'w, StoreCodec>,
     checkpoint: Res<'w, ContinuationCheckpoint>,
     previews: Res<'w, SavePreviewCoordinator>,
-    editor_sync: Option<Res<'w, EditorSyncSession>>,
-    authoring_preview: Option<Res<'w, AuthoringPreviewSession>>,
     persistence_disabled: Option<Res<'w, PersistenceDisabled>>,
 }
 
 pub(crate) fn quick_save_on_exit(mut exits: MessageReader<AppExit>, context: QuickSaveExitContext) {
-    if !writable_runtime_session(
-        context.editor_sync.is_some(),
-        context.authoring_preview.is_some(),
-        context.persistence_disabled.is_some(),
-    ) {
+    if context.persistence_disabled.is_some() {
         return;
     }
     if exits.read().next().is_none() || context.state.ended {
@@ -871,32 +861,6 @@ mod tests {
             inspect_slot(&KeineStore, QUICK_SAVE_SLOT, &root),
             SlotStatus::Empty
         );
-        let _ = fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn editor_sync_exit_never_writes_into_the_source_project() {
-        let root = temp_root("editor-sync-exit");
-        let mut state = sample_state();
-        state.ended = false;
-        let mut app = App::new();
-        app.add_message::<AppExit>()
-            .insert_resource(GameState(state))
-            .insert_resource(ContinuationCheckpoint::default())
-            .insert_resource(PersistenceRoot(root.clone()))
-            .insert_resource(StoreCodec(Arc::new(KeineStore)))
-            .init_resource::<SavePreviewCoordinator>()
-            .init_resource::<EditorSyncSession>()
-            .add_systems(Last, quick_save_on_exit);
-
-        app.world_mut().write_message(AppExit::Success);
-        app.update();
-
-        assert_eq!(
-            inspect_slot(&KeineStore, QUICK_SAVE_SLOT, &root),
-            SlotStatus::Empty
-        );
-        assert!(!root.join("saves").exists());
         let _ = fs::remove_dir_all(root);
     }
 

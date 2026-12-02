@@ -9,6 +9,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use hakutaku_core::{AssetCursor, OpenPolicy, Package, ResourceBudget};
 
+pub(crate) mod input;
 mod open;
 
 // Engine and publisher must move together across incompatible package formats.

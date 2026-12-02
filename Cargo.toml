@@ -87,7 +87,7 @@ video-native = [
 
 [workspace.package]
 license-file = "LICENSE"
-version = "0.17.2"
+version = "0.17.3"
 edition = "2024"
 rust-version = "1.100.0"
 
@@ -144,8 +144,8 @@ criterion = "0.8.2"
 crossbeam-channel = "0.5"
 notify = "8.2"
 noyalib = { version = "0.0.58", default-features = false, features = ["std", "fast-int", "fast-float"] }
-hakutaku-core = { git = "https://github.com/maincoretech/hakutaku", rev = "fd231fb2bf6e7eb4c7f7c30a3dd98c17b6d50827", version = "=0.2.3" }
-hakutaku-pack = { git = "https://github.com/maincoretech/hakutaku", rev = "fd231fb2bf6e7eb4c7f7c30a3dd98c17b6d50827", version = "=0.2.3" }
+hakutaku-core = { git = "https://github.com/maincoretech/hakutaku", rev = "16f79589aaf1ac96bf895171572fdc601f7f8cee", version = "=0.2.4" }
+hakutaku-pack = { git = "https://github.com/maincoretech/hakutaku", rev = "16f79589aaf1ac96bf895171572fdc601f7f8cee", version = "=0.2.4" }
 libc = "0.2"
 windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_System_Diagnostics_Debug", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 bevy = { version = "0.20.0", default-features = false }
@@ -156,7 +156,7 @@ webbrowser = "1"
 rodio = { version = "0.22.2", default-features = false }
 symphonia = { version = "0.6", default-features = false, features = ["ogg"] }
 symphonia-adapter-libopus = { version = "0.3", default-features = false }
-ffmpeg-next = { version = "9.0", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-scaling", "software-resampling"] }
 tempfile = "3"
 winit = { version = "0.30.13", default-features = false }
 wgpu = { version = "30.0.1", default-features = false, features = ["metal"] }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui_kit::component::dock::{DockArea, NodeId, PanelId};
+use gpui_kit::component::dock::{DockArea, PanelId};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{App, Global, WeakEntity};
 
@@ -43,7 +43,7 @@ pub(super) struct WorkspaceDocuments {
     pub(super) source_history: SourceHistory,
     pub(super) navigation: super::navigation::NavigationHistory,
     pub(super) dock: Option<WeakEntity<DockArea>>,
-    document_node: Option<NodeId>,
+    last_focused_document: Option<PanelId>,
     panels: HashMap<PathBuf, PanelId>,
     pub(super) panel_entities: HashMap<PathBuf, WeakEntity<WorkbenchPanel>>,
     editors: HashMap<PathBuf, WeakEntity<EditorState>>,
@@ -266,7 +266,7 @@ impl EditorDocuments {
                     source_history: SourceHistory::default(),
                     navigation: super::navigation::NavigationHistory::default(),
                     dock: None,
-                    document_node: None,
+                    last_focused_document: None,
                     panels: HashMap::new(),
                     panel_entities: HashMap::new(),
                     editors: HashMap::new(),
@@ -594,15 +594,9 @@ impl EditorDocuments {
         }
     }
 
-    pub(super) fn set_document_node(&mut self, root: &Path, node: NodeId) {
-        if let Ok(workspace) = self.workspace_mut(root) {
-            workspace.document_node = Some(node);
-        }
-    }
-
-    pub(super) fn clear_document_node(&mut self, root: &Path) {
+    pub(super) fn remember_document_focus(&mut self, root: &Path, panel: PanelId) {
         if let Some(workspace) = self.workspaces.get_mut(root) {
-            workspace.document_node = None;
+            workspace.last_focused_document = Some(panel);
         }
     }
 
@@ -664,16 +658,19 @@ impl EditorDocuments {
             workspace.panel_entities.remove(relative);
             workspace.editors.remove(relative);
             workspace.manager.release_clean(relative);
+            if workspace.last_focused_document == Some(panel) {
+                workspace.last_focused_document = None;
+            }
         }
     }
 
     pub(super) fn document_dock(
         &self,
         root: &Path,
-    ) -> Option<(WeakEntity<DockArea>, Option<NodeId>)> {
+    ) -> Option<(WeakEntity<DockArea>, Option<PanelId>)> {
         let key = ProjectKey::from_path(root).ok()?;
         let workspace = self.workspaces.get(key.path())?;
-        Some((workspace.dock.clone()?, workspace.document_node))
+        Some((workspace.dock.clone()?, workspace.last_focused_document))
     }
 
     pub(super) fn document_panels(&self, root: &Path) -> Vec<PanelId> {

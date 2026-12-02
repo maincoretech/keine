@@ -7,47 +7,50 @@ pub(super) const REORDER_DURATION: Duration = Duration::from_millis(200);
 pub(super) struct PositionMotion {
     origins: HashMap<usize, f32>,
     destinations: HashMap<usize, f32>,
-    pub(super) started: Instant,
+    pub(super) started: Option<Instant>,
 }
 
 impl PositionMotion {
     pub(super) fn new(positions: HashMap<usize, f32>) -> Self {
         Self {
-            origins: positions.clone(),
+            origins: HashMap::new(),
             destinations: positions,
-            started: Instant::now(),
+            started: None,
         }
     }
 
     pub(super) fn position(&self, id: usize, reduce_motion: bool) -> Option<f32> {
         let destination = *self.destinations.get(&id)?;
-        let progress = if reduce_motion {
-            1.
-        } else {
-            ease_out_quint()(
-                (self.started.elapsed().as_secs_f32() / REORDER_DURATION.as_secs_f32()).min(1.),
-            )
-        };
-        Some(self.origins.get(&id).map_or(destination, |origin| {
-            origin + (destination - origin) * progress
-        }))
+        match (self.started, self.origins.get(&id)) {
+            (Some(started), Some(origin)) if !reduce_motion => {
+                let elapsed = started.elapsed().as_secs_f32() / REORDER_DURATION.as_secs_f32();
+                Some(origin + (destination - origin) * ease_out_quint()(elapsed.min(1.)))
+            }
+            _ => Some(destination),
+        }
     }
 
     pub(super) fn animating(&self) -> bool {
-        self.started.elapsed() < REORDER_DURATION
+        self.started
+            .is_some_and(|started| started.elapsed() < REORDER_DURATION)
     }
 
     pub(super) fn retarget(&mut self, destinations: HashMap<usize, f32>, reduce_motion: bool) {
-        self.origins = self
-            .destinations
-            .keys()
-            .filter_map(|id| {
-                self.position(*id, reduce_motion)
-                    .map(|position| (*id, position))
-            })
-            .collect();
+        if reduce_motion {
+            self.origins.clear();
+        } else if destinations == self.destinations {
+            return;
+        } else {
+            self.origins = destinations
+                .iter()
+                .filter_map(|(&id, &target)| {
+                    let position = self.position(id, false)?;
+                    (position != target).then_some((id, position))
+                })
+                .collect();
+        }
         self.destinations = destinations;
-        self.started = Instant::now();
+        self.started = (!self.origins.is_empty()).then(Instant::now);
     }
 }
 
@@ -69,14 +72,18 @@ mod tests {
     #[test]
     fn retarget_starts_at_the_current_visual_position() {
         let mut motion = PositionMotion::new(HashMap::from([(1, 0.), (2, 38.)]));
+        assert!(!motion.animating());
         motion.retarget(HashMap::from([(1, 38.), (2, 0.)]), false);
-        motion.started -= REORDER_DURATION / 2;
+        *motion.started.as_mut().unwrap() -= REORDER_DURATION / 2;
         let before = motion.position(1, false).unwrap();
         motion.retarget(HashMap::from([(1, 0.), (2, 38.)]), false);
         assert!((motion.position(1, false).unwrap() - before).abs() < 0.1);
         assert_eq!(motion.position(1, true), Some(0.));
-        motion.started -= REORDER_DURATION;
+        *motion.started.as_mut().unwrap() -= REORDER_DURATION;
         assert!(!motion.animating());
         assert_eq!(motion.position(2, false), Some(38.));
+        motion.retarget(HashMap::from([(1, 38.), (2, 0.)]), true);
+        assert!(!motion.animating());
+        assert_eq!(motion.position(1, false), Some(38.));
     }
 }

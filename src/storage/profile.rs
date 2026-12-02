@@ -7,10 +7,7 @@ use bevy::prelude::*;
 use keine_core::Value;
 use serde::{Deserialize, Serialize};
 
-use crate::runtime::preview::AuthoringPreviewSession;
-use crate::runtime::resources::{
-    EditorSyncSession, GameState, PersistenceDisabled, PersistenceRoot, writable_runtime_session,
-};
+use crate::runtime::resources::{GameState, PersistenceDisabled, PersistenceRoot};
 
 const VERSION: u32 = 1;
 pub(super) const WRITE_DELAY_SECONDS: f32 = 0.5;
@@ -70,15 +67,9 @@ pub(crate) fn persist(
     state: Res<GameState>,
     project_root: Res<PersistenceRoot>,
     mut writer: ResMut<ProfileWriter>,
-    editor_sync: Option<Res<EditorSyncSession>>,
-    authoring_preview: Option<Res<AuthoringPreviewSession>>,
     persistence_disabled: Option<Res<PersistenceDisabled>>,
 ) {
-    if !writable_runtime_session(
-        editor_sync.is_some(),
-        authoring_preview.is_some(),
-        persistence_disabled.is_some(),
-    ) {
+    if persistence_disabled.is_some() {
         return;
     }
     if writer.dirty_seconds.is_none() && !state.is_changed() {
@@ -111,15 +102,9 @@ pub(crate) fn flush_on_exit(
     state: Res<GameState>,
     project_root: Res<PersistenceRoot>,
     mut writer: ResMut<ProfileWriter>,
-    editor_sync: Option<Res<EditorSyncSession>>,
-    authoring_preview: Option<Res<AuthoringPreviewSession>>,
     persistence_disabled: Option<Res<PersistenceDisabled>>,
 ) {
-    if !writable_runtime_session(
-        editor_sync.is_some(),
-        authoring_preview.is_some(),
-        persistence_disabled.is_some(),
-    ) {
+    if persistence_disabled.is_some() {
         return;
     }
     if exits.read().next().is_some() && writer.saved != state.global_vars {

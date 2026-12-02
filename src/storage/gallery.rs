@@ -5,10 +5,7 @@ use bevy::app::AppExit;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::runtime::preview::AuthoringPreviewSession;
-use crate::runtime::resources::{
-    EditorSyncSession, GameState, PersistenceDisabled, PersistenceRoot, writable_runtime_session,
-};
+use crate::runtime::resources::{GameState, PersistenceDisabled, PersistenceRoot};
 
 const VERSION: u32 = 2;
 pub(super) const RETRY_DELAY_SECONDS: f32 = 1.0;
@@ -69,15 +66,9 @@ pub(crate) fn persist(
     state: Res<GameState>,
     project_root: Res<PersistenceRoot>,
     mut previous: ResMut<GallerySnapshot>,
-    editor_sync: Option<Res<EditorSyncSession>>,
-    authoring_preview: Option<Res<AuthoringPreviewSession>>,
     persistence_disabled: Option<Res<PersistenceDisabled>>,
 ) {
-    if !writable_runtime_session(
-        editor_sync.is_some(),
-        authoring_preview.is_some(),
-        persistence_disabled.is_some(),
-    ) {
+    if persistence_disabled.is_some() {
         return;
     }
     if let Some(elapsed) = &mut previous.retry_seconds {
@@ -105,15 +96,10 @@ pub(crate) fn flush_on_exit(
     state: Res<GameState>,
     project_root: Res<PersistenceRoot>,
     mut previous: ResMut<GallerySnapshot>,
-    editor_sync: Option<Res<EditorSyncSession>>,
-    authoring_preview: Option<Res<AuthoringPreviewSession>>,
     persistence_disabled: Option<Res<PersistenceDisabled>>,
 ) {
-    if writable_runtime_session(
-        editor_sync.is_some(),
-        authoring_preview.is_some(),
-        persistence_disabled.is_some(),
-    ) && exits.read().next().is_some()
+    if persistence_disabled.is_none()
+        && exits.read().next().is_some()
         && (previous.cg != state.unlocked_cg || previous.bgm != state.unlocked_bgm)
     {
         persist_now(&state, &project_root, &mut previous, &mut commands);

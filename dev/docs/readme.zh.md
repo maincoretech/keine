@@ -5,7 +5,8 @@ Kēne 是一款视觉小说引擎，附带原生桌面编辑器。使用 Eiyasho
 这几种编辑方式共用同一份剧本。
 
 引擎和编辑器使用 Rust、Bevy 与 GPUI。游戏以 Hakutaku v2 打包，图片使用 WebP，
-音频使用 Ogg Opus。支持导入 LetsGal Studio 工程；WebGAL 仅支持[兼容文档](compatibility.md)中列出的功能。
+音频使用 Ogg Opus。兼容范围内的 LetsGal Studio 和 WebGAL 工程可以运行、校验或迁移为 Eiyashou。
+详见[兼容文档](compatibility.md)。
 
 [English](../../README.md)
 
@@ -86,7 +87,7 @@ Preview 使用独立的临时数据目录。
 ## 脚本性能
 
 测试于 2026 年 10 月 16 日，环境为 **Apple M5 Pro（15 个逻辑 CPU）、24 GiB 内存、macOS 27.0.1**。
-使用的是加入解析器优化的 0.16.3，相关改动已在 0.16.4 发布；这些数据尚未在 0.17.2 上重测。
+使用的是加入解析器优化的 0.16.3，相关改动已在 0.16.4 发布；这些数据尚未在 0.17.3 上重测。
 
 在 Criterion 测试中，优化后解析十万条文本的耗时从 **85.26 降至 75.09 ms**，
 解析 tday 剧本中 2626 条指令的耗时从 **2.27 降至 2.13 ms**。
@@ -109,13 +110,14 @@ Suika3 的 NoctLang/JIT 未参与测试。完整条件、限制、原始数据�
 
 - [架构](architecture.md)
 - [Eiyashou v2.0](language.md)
+- [工程配置 API](config.md)
 - [Editor](editor.md)
 - [开发与测试](testing.md)
 - [发布](release.md)
 - [Android](android.md)
 - [工程兼容](compatibility.md)
 
-当前版本 **0.17.2**。近期主要在 macOS 上进行人工测试，Windows 和 Linux 尚待新一轮运行测试。
+当前版本 **0.17.3**。近期主要在 macOS 上进行人工测试，Windows 和 Linux 尚待新一轮运行测试。
 CI 通过后，仍需在设备上检查输入、显示和音视频播放。
 
 ## 许可证

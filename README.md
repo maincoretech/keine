@@ -5,8 +5,8 @@ Eiyashou (`.shou`), edit them as text or blocks, and preview your game in the En
 The text editor, block view and Inspector all work on the same script.
 
 Built with Rust, Bevy and GPUI. Games are packaged with Hakutaku v2 and use
-WebP images and Ogg Opus audio. Existing LetsGal Studio projects can be imported;
-WebGAL support is limited to the [documented compatibility features](dev/docs/compatibility.md).
+WebP images and Ogg Opus audio. Compatible LetsGal Studio and WebGAL projects
+can be run, validated, or migrated to Eiyashou. See the [compatibility guide](dev/docs/compatibility.md).
 
 [简体中文](dev/docs/readme.zh.md)
 
@@ -68,7 +68,7 @@ dev/scripts/  build and release scripts
 
 Tested on **Apple M5 Pro (15 logical CPUs), 24 GiB RAM, macOS 27.0.1** on
 October 16, 2026. These results use 0.16.3 with the parser improvements later
-released in 0.16.4; they have not been rerun for 0.17.2.
+released in 0.16.4; they have not been rerun for 0.17.3.
 
 In the Criterion benchmark, those changes reduced parsing time from
 **85.26 to 75.09 ms** for 100,000 text statements, and from **2.27 to 2.13 ms**
@@ -94,13 +94,14 @@ for the test setup, limitations, raw results and commands.
 
 - [Architecture](dev/docs/architecture.md)
 - [Eiyashou v2.0](dev/docs/language.md)
+- [Project configuration API](dev/docs/config.md)
 - [Editor](dev/docs/editor.md)
 - [Development and testing](dev/docs/testing.md)
 - [Publishing](dev/docs/release.md)
 - [Android](dev/docs/android.md)
 - [Project compatibility](dev/docs/compatibility.md)
 
-Current version: **0.17.2**. Recent manual testing has focused on macOS;
+Current version: **0.17.3**. Recent manual testing has focused on macOS;
 Windows and Linux still need a fresh runtime check. CI results alone do not confirm
 that input, display and media playback work correctly on a device.
 

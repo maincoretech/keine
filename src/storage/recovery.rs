@@ -58,15 +58,9 @@ pub(super) fn write_preserving<T>(
 pub(super) fn report_load_failures(
     root: bevy::prelude::Res<crate::runtime::resources::PersistenceRoot>,
     mut commands: bevy::prelude::Commands,
-    editor: Option<bevy::prelude::Res<crate::runtime::resources::EditorSyncSession>>,
-    preview: Option<bevy::prelude::Res<crate::runtime::preview::AuthoringPreviewSession>>,
     disabled: Option<bevy::prelude::Res<crate::runtime::resources::PersistenceDisabled>>,
 ) {
-    if !crate::runtime::resources::writable_runtime_session(
-        editor.is_some(),
-        preview.is_some(),
-        disabled.is_some(),
-    ) {
+    if disabled.is_some() {
         return;
     }
     for result in [super::settings::check(&root), super::gallery::check(&root)] {

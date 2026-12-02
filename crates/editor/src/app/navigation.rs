@@ -77,24 +77,26 @@ impl NavigationHistory {
 /// Read dock identities without borrowing an already leased panel entity.
 pub(super) fn active_path(root: &Path, cx: &App) -> Option<PathBuf> {
     let documents = cx.global::<EditorDocuments>();
-    let (dock, node) = documents.document_dock(root)?;
+    let (dock, remembered) = documents.document_dock(root)?;
     let dock = dock.upgrade()?;
     let dock = dock.read(cx);
-    let active = [
+    for placement in [
         DockPlacement::Center,
         DockPlacement::Left,
         DockPlacement::Right,
         DockPlacement::Bottom,
-    ]
-    .into_iter()
-    .find_map(|placement| {
-        let PaneRef::Tabs { panels, active_ix } = dock.layout(placement)?.find_node(node?)?.kind()
-        else {
-            return None;
-        };
-        panels.get(active_ix).copied()
-    })?;
-    documents.path_for_panel(root, active)
+    ] {
+        if (placement == DockPlacement::Center || dock.is_dock_open(placement))
+            && let Some(tree) = dock.layout(placement)
+            && let Some(node) = remembered.and_then(|panel| tree.find_panel_node(panel))
+            && let PaneRef::Tabs { panels, active_ix } = tree.find_node(node)?.kind()
+        {
+            return documents.path_for_panel(root, *panels.get(active_ix)?);
+        }
+    }
+    super::dock::selected_panels(dock)
+        .into_iter()
+        .find_map(|panel| documents.path_for_panel(root, panel))
 }
 
 fn capture(root: &Path, cx: &App) -> Option<Location> {
@@ -166,6 +168,8 @@ pub(super) fn focus_document(root: &Path, path: &Path, window: &mut Window, cx: 
         .panel_entity_for(root, path)
         .and_then(|panel| panel.upgrade())
     {
+        cx.global_mut::<EditorDocuments>()
+            .remember_document_focus(root, PanelId::from(panel.entity_id()));
         panel.read(cx).focus_handle(cx).focus(window, cx);
     }
 }
@@ -304,6 +308,15 @@ fn matching(candidates: &[Candidate], query: &str) -> Vec<usize> {
     let query = query.trim().to_lowercase();
     let scenes_only = query.starts_with('@');
     let query = query.strip_prefix('@').unwrap_or(&query).trim();
+    if query.is_empty() {
+        return candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !scenes_only || entry.scene.is_some())
+            .map(|(index, _)| index)
+            .take(RESULT_LIMIT)
+            .collect();
+    }
     let words: Vec<_> = query.split_whitespace().collect();
     let mut matches = std::collections::BinaryHeap::new();
     for (index, candidate) in candidates.iter().enumerate() {
@@ -338,6 +351,7 @@ struct QuickPicker {
     matches: Vec<usize>,
     selected: usize,
     loading: bool,
+    accept_on_ready: bool,
     epoch: u64,
     task: Option<gpui_kit::Task<()>>,
     scroll: ScrollHandle,
@@ -354,11 +368,15 @@ pub(super) fn open_quick(root: &Path, window: &mut Window, cx: &mut App) {
             InputState::new(window, cx)
                 .placeholder(crate::i18n::tr("Files and scenes · @ for scenes"))
         });
-        let subscription = cx.subscribe(&input, |this: &mut QuickPicker, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.search(cx);
-            }
-        });
+        let subscription = cx.subscribe_in(
+            &input,
+            window,
+            |this: &mut QuickPicker, _, event, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.search(window, cx);
+                }
+            },
+        );
         let documents = cx.global::<EditorDocuments>();
         let entries = documents
             .workspaces
@@ -373,6 +391,7 @@ pub(super) fn open_quick(root: &Path, window: &mut Window, cx: &mut App) {
             matches,
             selected: 0,
             loading: false,
+            accept_on_ready: false,
             epoch: 0,
             task: None,
             scroll: ScrollHandle::new(),
@@ -392,25 +411,32 @@ pub(super) fn open_quick(root: &Path, window: &mut Window, cx: &mut App) {
 }
 
 impl QuickPicker {
-    fn search(&mut self, cx: &mut Context<Self>) {
+    fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.epoch = self.epoch.wrapping_add(1);
         let epoch = self.epoch;
         self.task.take();
         self.loading = true;
-        self.selected = 0;
-        self.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
+        self.accept_on_ready = false;
         let candidates = self.candidates.clone();
         let query = self.input.read(cx).value().to_string();
         let background = cx.background_executor().clone();
-        self.task = Some(cx.spawn(async move |this, cx| {
+        self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let matches = background
                 .spawn(async move { matching(&candidates, &query) })
                 .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.epoch == epoch {
                     this.matches = matches;
+                    this.selected = 0;
+                    this.scroll.set_offset(gpui_kit::point(px(0.), px(0.)));
                     this.loading = false;
                     cx.notify();
+                    if std::mem::take(&mut this.accept_on_ready)
+                        && this.input.read(cx).focus_handle(cx).is_focused(window)
+                        && window.has_active_dialog(cx)
+                    {
+                        this.accept(window, cx);
+                    }
                 }
             });
         }));
@@ -446,6 +472,7 @@ impl QuickPicker {
             return;
         }
         if self.loading {
+            self.accept_on_ready = true;
             return;
         }
         let Some(candidate) = self
@@ -541,7 +568,7 @@ impl Render for QuickPicker {
                             .text_size(px(13.)),
                     ),
             )
-            .when(self.loading || self.matches.is_empty(), |picker| {
+            .when(self.matches.is_empty(), |picker| {
                 picker.child(div().px_2().pb_1().text_xs().text_color(rgb(MUTED)).child(
                     crate::i18n::tr(if self.loading {
                         "Searching…"
@@ -550,7 +577,7 @@ impl Render for QuickPicker {
                     }),
                 ))
             })
-            .when(!self.loading && !self.matches.is_empty(), |picker| {
+            .when(!self.matches.is_empty(), |picker| {
                 picker.child(
                     div()
                         .relative()
@@ -583,8 +610,11 @@ impl Render for QuickPicker {
                                         .when(row == self.selected, |entry| {
                                             entry.bg(rgb(PRIMARY_DIM))
                                         })
-                                        .hover(|style| style.bg(rgb(SURFACE_HOVER)))
-                                        .cursor_pointer()
+                                        .when(!self.loading, |entry| {
+                                            entry
+                                                .hover(|style| style.bg(rgb(SURFACE_HOVER)))
+                                                .cursor_pointer()
+                                        })
                                         .child(
                                             Icon::new(if scene {
                                                 AssetIconName::Film
@@ -613,8 +643,12 @@ impl Render for QuickPicker {
                                             )
                                         })
                                         .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.selected = row;
-                                            this.accept(window, cx);
+                                            if !this.loading
+                                                && this.matches.get(row) == Some(&index)
+                                            {
+                                                this.selected = row;
+                                                this.accept(window, cx);
+                                            }
                                         }))
                                 })),
                         )
@@ -668,6 +702,14 @@ mod tests {
                 searchable: "海边 scripts".into(),
             })
             .collect::<Vec<_>>();
+        assert_eq!(
+            matching(&candidates, " "),
+            (0..RESULT_LIMIT).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            matching(&candidates, "@"),
+            (0..120).step_by(2).collect::<Vec<_>>()
+        );
         assert_eq!(matching(&candidates, "海边").len(), RESULT_LIMIT);
         assert_eq!(matching(&candidates, "@海边").len(), 60);
         assert_eq!(matching(&candidates, "scripts 海边").len(), RESULT_LIMIT);

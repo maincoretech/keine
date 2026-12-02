@@ -292,6 +292,9 @@ impl WorkbenchPanel {
                         else {
                             return;
                         };
+                        let panel_id = PanelId::from(cx.entity_id());
+                        cx.global_mut::<EditorDocuments>()
+                            .remember_document_focus(root, panel_id);
                         if cx
                             .global::<EditorDocuments>()
                             .selection(root)

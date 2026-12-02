@@ -3,73 +3,7 @@ use super::update_transitions;
 use crate::runtime::resources::LocalAssetManifest;
 use keine_core::{Program, State, step};
 
-pub(crate) fn sync_editor_cursor(
-    content: &keine_loader::ContentProject,
-    state: &mut State,
-    asset_manifest: &LocalAssetManifest,
-) -> bool {
-    match read_and_sync_editor_cursor(content, state, asset_manifest) {
-        Ok(Some(changed)) => changed,
-        Ok(None) => false,
-        Err(error) => {
-            log::warn!("failed to synchronize Studio debug position: {error:#}");
-            false
-        }
-    }
-}
-
-#[cfg(feature = "hot-reload")]
-pub(super) fn try_sync_editor_cursor(
-    content: &keine_loader::ContentProject,
-    state: &mut State,
-    asset_manifest: &LocalAssetManifest,
-    last: &mut Option<keine_loader::ProjectDebugCursor>,
-    force: bool,
-) -> anyhow::Result<Option<bool>> {
-    let Some(cursor) = content.debug_cursor()? else {
-        *last = None;
-        return Ok(None);
-    };
-    if !force && last.as_ref() == Some(&cursor) {
-        return Ok(Some(false));
-    }
-    let changed = sync_editor_cursor_at(content, state, asset_manifest, &cursor)?;
-    *last = Some(cursor);
-    Ok(Some(changed))
-}
-
-fn read_and_sync_editor_cursor(
-    content: &keine_loader::ContentProject,
-    state: &mut State,
-    asset_manifest: &LocalAssetManifest,
-) -> anyhow::Result<Option<bool>> {
-    let Some(cursor) = content.debug_cursor()? else {
-        return Ok(None);
-    };
-    Ok(Some(sync_editor_cursor_at(
-        content,
-        state,
-        asset_manifest,
-        &cursor,
-    )?))
-}
-
-fn sync_editor_cursor_at(
-    content: &keine_loader::ContentProject,
-    state: &mut State,
-    asset_manifest: &LocalAssetManifest,
-    cursor: &keine_loader::ProjectDebugCursor,
-) -> anyhow::Result<bool> {
-    let initial = content.initial_state()?;
-    Ok(sync_editor_position(
-        state,
-        asset_manifest,
-        &cursor.scene,
-        cursor.source_step,
-        initial,
-    ))
-}
-
+#[cfg(test)]
 fn sync_editor_position(
     state: &mut State,
     asset_manifest: &LocalAssetManifest,
@@ -176,14 +110,22 @@ pub(crate) fn sync_editor_source_position(
     source_line: usize,
     source_column: usize,
 ) -> bool {
-    let logical = source_path.strip_prefix("scripts").unwrap_or(source_path);
+    let project_path = source_path
+        .strip_prefix(&content.root)
+        .unwrap_or(source_path);
+    let logical = project_path.strip_prefix("scripts").unwrap_or(project_path);
     let candidate = asset_manifest
         .iter()
         .filter(|(_, scene)| {
-            scene.source_path == source_path
-                || scene.source_path == logical
-                || source_path.ends_with(&scene.source_path)
-                || scene.source_path.ends_with(logical)
+            if scene.source_path.is_absolute() {
+                scene.source_path == source_path
+                    || scene
+                        .source_path
+                        .strip_prefix(&content.root)
+                        .is_ok_and(|path| path == project_path)
+            } else {
+                scene.source_path == logical
+            }
         })
         .flat_map(|(name, scene)| {
             scene
@@ -247,10 +189,8 @@ pub(crate) fn seek_editor_state(
         }
         let stop = if selected { target } else { selected_start };
         let result = step::step_until_cursor(preview, target_scene, stop);
-        // A dialogue block may contain post-confirmation cleanup after `Say`
-        // (for example LetsGal's `keepDialogue: false` textbox hide). Studio
-        // selecting that block previews the line before confirmation, so do
-        // not synthesize the click merely to reach the block's final action.
+        // Selecting a dialogue block previews the line before confirmation.
+        // Leave any cleanup after `Say` for the player's next input.
         if matches!(result, keine_core::StepResult::AwaitClick)
             && preview.current_scene == target_scene
             && preview.cursor > selected_start
@@ -286,7 +226,9 @@ pub(crate) fn seek_editor_state(
                 }
             }
             keine_core::StepResult::AwaitInput => {
-                let _ = step::submit_user_input(preview);
+                if !step::submit_user_input(preview) {
+                    return false;
+                }
             }
             keine_core::StepResult::AwaitChoice => {
                 let direct = preview.menu.as_ref().and_then(|menu| {
@@ -333,6 +275,13 @@ pub(super) fn finish_editor_presentation(preview: &mut State) -> bool {
     for _ in 0..MAX_EDITOR_PRESENTATION_STEPS {
         if !preview.presentation_blocked() {
             return true;
+        }
+        if let Some(message) = &preview.system_message {
+            // Alerts have one outcome. A confirmation needs a player decision.
+            if message.mode == keine_core::SystemMessageMode::Confirm {
+                return false;
+            }
+            step::resolve_system_message(preview, true);
         }
         // A headless editor replay has no decoder callback that can finish a
         // blocking video. The selected block returns before this helper, so
@@ -841,6 +790,51 @@ mod tests {
         ));
         assert_eq!(state.bg.as_deref(), Some("day.webp"));
         assert_eq!(state.cursor, 1);
+    }
+
+    #[test]
+    fn editor_seek_leaves_player_decisions_pending_and_finishes_prior_alerts() {
+        let message = |mode| Action::SystemMessage {
+            spec: keine_core::SystemMessageSpec {
+                mode,
+                title: String::new(),
+                message: "notice".into(),
+                confirm_text: "OK".into(),
+                cancel_text: "Cancel".into(),
+                result_variable: None,
+            },
+        };
+        for (action, can_replay) in [
+            (message(keine_core::SystemMessageMode::Alert), true),
+            (message(keine_core::SystemMessageMode::Confirm), false),
+            (
+                Action::RequestInput {
+                    spec: keine_core::UserInputSpec {
+                        variable: "name".into(),
+                        ..Default::default()
+                    },
+                },
+                false,
+            ),
+        ] {
+            let mut state = State::new();
+            state.install_program(Program::from_scenes([(
+                "main".into(),
+                vec![
+                    action,
+                    Action::Say {
+                        speaker: String::new(),
+                        text: "after".into(),
+                        options: Default::default(),
+                    },
+                ],
+            )]));
+            state.current_scene = "main".into();
+            assert!(seek_editor_state(&mut state, "main", 0, 1));
+            assert!(state.system_message.is_some() || state.user_input.is_some());
+            assert_eq!(seek_editor_state(&mut state, "main", 1, 2), can_replay);
+            assert_eq!(state.dialogue.is_some(), can_replay);
+        }
     }
 
     #[test]

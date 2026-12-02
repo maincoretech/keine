@@ -571,12 +571,12 @@ impl Worker {
         self.mutate(|snapshot| snapshot.lifecycle = PreviewLifecycle::Starting);
         let executable = EngineLocator::current()?.locate()?;
         let mut engine = EngineProcess::launch(&executable, self.project.path(), self.generation)?;
-        let report = engine.validate()?;
-        self.mutate(|snapshot| snapshot.diagnostics = report.diagnostics);
         for (path, contents) in &self.sources {
             self.revision = self.revision.wrapping_add(1).max(1);
             engine.apply_snapshot(path, self.revision, contents)?;
         }
+        let report = engine.validate()?;
+        self.mutate(|snapshot| snapshot.diagnostics = report.diagnostics);
         engine.start_preview(self.revision)?;
         self.performance
             .lock()

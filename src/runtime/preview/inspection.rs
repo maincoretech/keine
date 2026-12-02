@@ -126,7 +126,7 @@ pub(crate) fn runtime_snapshot(world: &World) -> RuntimeSnapshot {
             path,
             line,
             column,
-            message: error.message.clone(),
+            message: bounded(&error.message, 4096),
         });
     }
     snapshot

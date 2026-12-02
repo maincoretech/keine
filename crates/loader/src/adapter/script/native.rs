@@ -989,7 +989,7 @@ fn action_successors<'a>(
         )
 }
 
-fn collect_action_reads(action: &Action, reads: &mut HashSet<String>) {
+pub(crate) fn collect_action_reads(action: &Action, reads: &mut HashSet<String>) {
     match action {
         Action::RequestInput { spec } => {
             reads.insert(spec.variable.clone());

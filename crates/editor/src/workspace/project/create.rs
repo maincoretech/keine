@@ -25,7 +25,7 @@ pub(crate) fn create(root: &Path) -> io::Result<()> {
         fs::write(
             root.join("config.yaml"),
             format!(
-                "title: {title}\nproject:\n  id: game-{id:x}\nadapter:\n  script: keine\nscript:\n  version: 2\n  entry: start\n"
+                "title: {title}\nproject: {{ id: game-{id:x} }}\nadapter: {{ script: keine }}\n"
             ),
         )?;
         fs::write(root.join("assets.yaml"), "{}\n")?;
@@ -60,7 +60,9 @@ mod tests {
         let source = fs::read_to_string(root.join("config.yaml")).unwrap();
         let config = keine_core::config::GameConfig::from_yaml(&source).unwrap();
         assert_eq!(config.title, "新游戏");
-        assert_eq!(config.script.entry, "start");
+        assert_eq!(config.adapter.script, "keine");
+        assert_eq!(config.script, keine_core::config::ScriptConfig::default());
+        assert_eq!(source.lines().count(), 3);
         assert!(!config.project.id.is_empty());
         crate::workspace::WorkspaceSession::open(&root).unwrap();
         assert!(create(&root).is_err());

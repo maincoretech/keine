@@ -67,7 +67,7 @@ impl SourceReader {
             );
         }
         let relative = resolved.strip_prefix(root)?;
-        let file = crate::loader::open_confined_file(root, relative)
+        let file = super::open_confined_file(root, relative)
             .with_context(|| format!("failed to open source {}", resolved.display()))?;
         let length = file
             .metadata()

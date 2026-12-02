@@ -1056,7 +1056,14 @@ CSV、GPU 序列、标记、计数验证及图均保存在 `target/performance/c
 
 ### Editor、粒子与预取
 
-这些是旧版特定路径的结果，不代表升级 GPUI/工具链后的全窗口帧时。
+Editor 快速打开在 Apple M5 Pro（15 逻辑核、24 GiB）、macOS 27.2.1、Rust 1.100.0
+release 下，用同一组 4,000 个文件和 6,000 个场景对照 `df3f6b5`。16 轮交替调用
+`matching`，每次最多返回 80 项。空查询从 455.87 µs 降至 0.27 µs，单独输入
+`@` 从 267.89 µs 降至 2.89 µs。普通查询 `route_07 chapter_0` 两版均约 45 µs。
+五种查询的结果和顺序一致。计时范围仅为候选筛选，建索引、后台调度和窗口绘制另计。
+本机复现用 `sh target/editor-review/quick-open/reproduce.sh`，原始数据在同目录的 `raw.csv`。
+
+下表是旧版特定路径的结果，不代表升级 GPUI/工具链后的全窗口帧时。
 完整环境、原始命令与限制见固定历史文档的同名章节。
 
 | 路径 | 前 → 后 | 原始证据目录 |
@@ -1244,7 +1251,7 @@ Kēne 的接入证据在 `target/performance/quality-review/v2-*`；库的原始
 新 wire-format fuzz、其他平台 GUI/游戏运行仍须各自验证。
 
 Kēne 发布端实测序列下限 42、无变化重打包 42、提高下限后 100；非法/零下限拒绝且
-原序列 100 包仍有效。v1 必须从源素材重建 v2；升级流程与客户端回退策略见[发布指南](release.md#hakutaku-023--v2)。
+原序列 100 包仍有效。v1 必须从源素材重建 v2；升级流程与客户端回退策略见[发布指南](release.md#hakutaku-024--v2)。
 
 离线密钥重建的回归入口为 `cargo test --locked -p keine-loader --test runtime_keys`：
 优化/LTO 编译后检查不同拆分还原相同密钥，并验证缺失/短材料拒绝和输入文件重建跟踪。

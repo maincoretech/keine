@@ -1,7 +1,7 @@
 [alias]
 # Native Editor development session. Additional arguments are project paths.
 editor = "run --manifest-path crates/editor/Cargo.toml --"
-# Interactive preview; add `--sync` to follow an open LetsGal project.
+# Interactive development with hot reload.
 # Machines without FFmpeg development libraries can use
 # `cargo run --features hot-reload -- dev` for the same session without video.
 dev = "run --features hot-reload,video-native,video-ffmpeg -- dev"

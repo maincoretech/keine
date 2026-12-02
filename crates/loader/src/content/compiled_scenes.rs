@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::compiled::{CompiledProgramV1, decode};
-use crate::{ContentProject, LoadedScene, SourceSpan, StructuredSceneLoader};
+use crate::{ContentProject, LoadedScene, ProjectInitialState, SourceSpan, StructuredSceneLoader};
 use anyhow::{Context, Result};
 
 /// Logical artifact location inside a project or package.
@@ -18,13 +18,19 @@ pub(crate) const COMPILED_PROGRAM_PATH: &str = ".keine/compiled/program.bin";
 #[derive(Debug)]
 pub(crate) struct CompiledProgramSceneLoader {
     program: Mutex<Option<CompiledProgramV1>>,
+    initial: ProjectInitialState,
 }
 
 impl CompiledProgramSceneLoader {
-    fn from_program_bin(bytes: &[u8], expected_schema: u32) -> Result<Self> {
+    fn from_program_bin(
+        bytes: &[u8],
+        expected_schema: u32,
+        initial: ProjectInitialState,
+    ) -> Result<Self> {
         let decoded = decode(bytes, expected_schema)
             .map_err(|error| anyhow::anyhow!("invalid compiled program: {error}"))?;
         Ok(Self {
+            initial,
             program: Mutex::new(Some(CompiledProgramV1 {
                 scenes: decoded.scenes,
             })),
@@ -79,6 +85,10 @@ impl StructuredSceneLoader for CompiledProgramSceneLoader {
         Ok(program.scenes.into_iter().map(Self::loaded_scene).collect())
     }
 
+    fn initial_state(&self, _project_root: &Path) -> Result<ProjectInitialState> {
+        Ok(self.initial.clone())
+    }
+
     fn watch_roots(&self, _project_root: &Path) -> Vec<PathBuf> {
         Vec::new()
     }
@@ -93,9 +103,10 @@ pub(crate) fn with_compiled_program(
     project: ContentProject,
     bytes: &[u8],
     expected_schema: u32,
+    initial: ProjectInitialState,
 ) -> Result<ContentProject> {
     let loader = Arc::new(
-        CompiledProgramSceneLoader::from_program_bin(bytes, expected_schema)
+        CompiledProgramSceneLoader::from_program_bin(bytes, expected_schema, initial)
             .with_context(|| format!("failed to load {COMPILED_PROGRAM_PATH}"))?,
     );
     Ok(ContentProject::with_structured_scenes(
@@ -142,7 +153,12 @@ mod tests {
     }
 
     fn compiled_loader() -> CompiledProgramSceneLoader {
-        CompiledProgramSceneLoader::from_program_bin(&compiled_bytes(2), IR_SCHEMA_VERSION).unwrap()
+        CompiledProgramSceneLoader::from_program_bin(
+            &compiled_bytes(2),
+            IR_SCHEMA_VERSION,
+            ProjectInitialState::default(),
+        )
+        .unwrap()
     }
 
     fn project(root: &Path) -> ContentProject {
@@ -186,8 +202,13 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("keine-compiled-loader-{}", std::process::id()));
         let project = project(&root);
-        let attached =
-            with_compiled_program(project, &compiled_bytes(1), IR_SCHEMA_VERSION).unwrap();
+        let attached = with_compiled_program(
+            project,
+            &compiled_bytes(1),
+            IR_SCHEMA_VERSION,
+            ProjectInitialState::default(),
+        )
+        .unwrap();
         assert_eq!(attached.scene_loader().unwrap().name(), "compiled");
         let _ = fs::remove_dir_all(&root);
     }

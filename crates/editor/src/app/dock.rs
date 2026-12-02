@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::base::ElementExt as _;
+use gpui_kit::base::motion::Presence;
 
 /// Read only layout identities: a caller may already be updating a tool panel.
 pub(super) fn selected_panels(dock: &DockArea) -> Vec<PanelId> {
@@ -28,7 +29,7 @@ pub(super) fn selected_panels(dock: &DockArea) -> Vec<PanelId> {
 
 pub(super) fn document_insert_target(
     dock: &DockArea,
-    remembered: Option<NodeId>,
+    remembered: Option<PanelId>,
     documents: &[PanelId],
     output_panel: Option<PanelId>,
 ) -> InsertTarget {
@@ -46,13 +47,15 @@ pub(super) fn document_insert_target(
         };
         // This runs inside resource-panel callbacks. Read layout identities,
         // never the panel entities that may already be mutably leased.
-        for &panel in documents {
-            if let Some(node) = tree.find_panel_node(panel)
-                && (document.is_none() || Some(node) == remembered)
-            {
-                document = Some(node);
-            }
+        if let Some(node) = remembered.and_then(|panel| tree.find_panel_node(panel)) {
+            document = Some(node);
+            break;
         }
+        document = document.or_else(|| {
+            tree.panels()
+                .find(|panel| documents.contains(panel))
+                .and_then(|panel| tree.find_panel_node(panel))
+        });
         output = output.or_else(|| output_panel.and_then(|panel| tree.find_panel_node(panel)));
     }
     document_target(
@@ -558,8 +561,6 @@ fn tab_target_at_x(slots: &[(u64, f32)], x: f32) -> Option<u64> {
 
 #[derive(Default)]
 struct EditorTabMotion {
-    seen: HashSet<u64>,
-    opening: HashSet<u64>,
     closing: HashSet<u64>,
     dragging: Option<u64>,
     drag_width: f32,
@@ -638,27 +639,6 @@ impl EditorTabMotion {
         }
     }
 
-    fn register(
-        &mut self,
-        panel_id: gpui_kit::component::dock::PanelId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (bool, bool) {
-        let key = panel_id.as_u64();
-        if self.seen.insert(key) && !cx.reduce_motion() {
-            self.opening.insert(key);
-            cx.spawn_in(window, async move |motion, cx| {
-                cx.background_executor().timer(Duration::ZERO).await;
-                let _ = motion.update_in(cx, |motion, _, cx| {
-                    motion.opening.remove(&key);
-                    cx.refresh_windows();
-                });
-            })
-            .detach();
-        }
-        (self.opening.contains(&key), self.closing.contains(&key))
-    }
-
     fn close(
         &mut self,
         panel_id: gpui_kit::component::dock::PanelId,
@@ -670,19 +650,16 @@ impl EditorTabMotion {
         if !self.closing.insert(key) {
             return;
         }
-        let delay = if cx.reduce_motion() {
-            Duration::ZERO
-        } else {
-            TAB_MOTION_DURATION
-        };
-        cx.notify();
+        if cx.reduce_motion() {
+            self.closing.remove(&key);
+            group.close(panel_id, window, cx);
+            return;
+        }
         cx.refresh_windows();
         cx.spawn_in(window, async move |motion, cx| {
-            cx.background_executor().timer(delay).await;
+            cx.background_executor().timer(TAB_MOTION_DURATION).await;
             let _ = motion.update_in(cx, |motion, window, cx| {
                 motion.closing.remove(&key);
-                motion.opening.remove(&key);
-                motion.seen.remove(&key);
                 group.close(panel_id, window, cx);
                 cx.refresh_windows();
             });
@@ -942,14 +919,6 @@ impl TabGroupRenderer for EditorTabGroupSkin {
             self.tab_motion
                 .update(cx, |motion, cx| motion.schedule_drag_cleanup(window, cx));
         }
-        if group
-            .panels()
-            .iter()
-            .any(|panel| panel.panel_name(cx) == DOCUMENT_PANEL)
-        {
-            cx.global_mut::<EditorDocuments>()
-                .set_document_node(&self.root, group.node());
-        }
         if let Some(title_bar) = self.singleton_title_bar(group, window, cx) {
             return title_bar;
         }
@@ -1021,13 +990,10 @@ impl TabGroupRenderer for EditorTabGroupSkin {
 
                 let selected = !group.is_collapsed() && displayed == Some(panel_id);
                 let key = panel_id.as_u64();
-                let (opening, closing) = if self.tab_motion.read(cx).seen.contains(&key) {
-                    let motion = self.tab_motion.read(cx);
-                    (motion.opening.contains(&key), motion.closing.contains(&key))
-                } else {
-                    self.tab_motion
-                        .update(cx, |motion, cx| motion.register(panel_id, window, cx))
-                };
+                let closing = self.tab_motion.read(cx).closing.contains(&key);
+                let presence = Presence::new((("editor-tab-motion", key), "visible"), !closing)
+                    .transition(Transition::new(TAB_MOTION_DURATION))
+                    .sample(window, cx);
                 let hovering = !single_self_hover && hover_here && target_id == Some(key);
                 let dragging = dragging_id == Some(key);
                 let moving_source = dragging && hover_active && !hovering && !single_self_hover;
@@ -1045,36 +1011,17 @@ impl TabGroupRenderer for EditorTabGroupSkin {
                     window,
                     cx,
                 );
-                let opacity = transition(
-                    (("editor-tab-motion", panel_id.as_u64()), "opacity"),
-                    if opening || closing || dragging {
-                        0.
-                    } else {
-                        1.
-                    },
-                    Transition::new(if opening || closing {
-                        TAB_MOTION_DURATION
-                    } else {
-                        Duration::ZERO
-                    }),
-                    window,
-                    cx,
-                );
                 let tab_width = transition(
-                    (("editor-tab-motion", panel_id.as_u64()), "width"),
-                    if opening || closing || moving_source {
+                    (("editor-tab-motion", key), "width"),
+                    if moving_source {
                         px(0.)
                     } else {
                         px(slot_width)
                     },
-                    Transition::new(if opening || closing {
-                        TAB_MOTION_DURATION
-                    } else {
-                        drag_duration
-                    }),
+                    Transition::new(drag_duration),
                     window,
                     cx,
-                );
+                ) * presence.progress;
                 if selected && !cx.has_active_drag() {
                     active_tab = Some((panel_id, visible_ix, tab_width));
                 }
@@ -1118,7 +1065,7 @@ impl TabGroupRenderer for EditorTabGroupSkin {
                     .pr_2()
                     .rounded(px(7.))
                     .bg(background)
-                    .opacity(opacity)
+                    .opacity(if dragging { 0. } else { presence.progress })
                     .text_sm()
                     .text_color(foreground)
                     .cursor_pointer()
@@ -1132,12 +1079,14 @@ impl TabGroupRenderer for EditorTabGroupSkin {
                             .whitespace_nowrap()
                             .child(title),
                     )
-                    .on_click({
-                        let panel = panel.clone();
-                        move |_, window, cx| {
-                            select_group.select_tab(ix, window, cx);
-                            panel.focus_handle(cx).focus(window, cx);
-                        }
+                    .when(!closing, |tab| {
+                        tab.on_click({
+                            let panel = panel.clone();
+                            move |_, window, cx| {
+                                select_group.select_tab(ix, window, cx);
+                                panel.focus_handle(cx).focus(window, cx);
+                            }
+                        })
                     })
                     .when(closable, |this| {
                         this.on_mouse_down(MouseButton::Middle, move |_, window, cx| {
@@ -1147,7 +1096,7 @@ impl TabGroupRenderer for EditorTabGroupSkin {
                             });
                         })
                     })
-                    .when_some(drag, |this, drag| {
+                    .when_some(drag.filter(|_| !closing), |this, drag| {
                         this.on_drag(drag, move |drag, offset, _, cx| {
                             cx.stop_propagation();
                             drag_motion.update(cx, |motion, cx| {
@@ -1465,7 +1414,6 @@ impl ProjectWorkspace {
         let tab_scrolls = Rc::new(RefCell::new(HashMap::new()));
         let tab_motion = cx.new(|_| EditorTabMotion::default());
         let dock_ref_for_skin = dock_ref.clone();
-        let drop_overlays_for_skin = drop_overlays.clone();
         let root_for_skin = session.root().to_owned();
         let dock = cx.new(|cx| {
             let dock_skin = DockSkin::new(cx);
@@ -1480,8 +1428,8 @@ impl ProjectWorkspace {
                 inner: dock_skin,
                 root: root_for_skin,
                 dock: dock_ref_for_skin,
-                drop_overlays: drop_overlays_for_skin,
-                tab_scrolls,
+                drop_overlays: drop_overlays.clone(),
+                tab_scrolls: tab_scrolls.clone(),
                 tab_motion,
             }))
         });
@@ -1519,15 +1467,41 @@ impl ProjectWorkspace {
         let writer = layout_writer.clone();
         let layout_subscription = cx.subscribe(&dock, move |_, dock, event: &DockEvent, cx| {
             if matches!(event, DockEvent::LayoutChanged) {
-                let state = dock.read(cx).dump(cx);
+                let dock = dock.downgrade();
                 let epoch = clock.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
                 let clock = clock.clone();
                 let writer = writer.clone();
                 let project = project.clone();
                 let persistence = persistence.clone();
                 let background = cx.background_executor().clone();
-                *task_slot.borrow_mut() = Some(cx.spawn(async move |_, _| {
+                let drop_overlays = drop_overlays.clone();
+                let tab_scrolls = tab_scrolls.clone();
+                *task_slot.borrow_mut() = Some(cx.spawn(async move |_, cx| {
                     background.timer(Duration::from_millis(250)).await;
+                    let Ok(state) = dock.read_with(cx, |dock, cx| {
+                        let mut live = HashSet::new();
+                        for placement in [
+                            DockPlacement::Center,
+                            DockPlacement::Left,
+                            DockPlacement::Right,
+                            DockPlacement::Bottom,
+                        ] {
+                            if let Some(tree) = dock.layout(placement) {
+                                tree.root().walk(&mut |node| {
+                                    live.insert(node.id());
+                                });
+                            }
+                        }
+                        drop_overlays
+                            .borrow_mut()
+                            .retain(|node, _| live.contains(node));
+                        tab_scrolls
+                            .borrow_mut()
+                            .retain(|node, _| live.contains(node));
+                        dock.dump(cx)
+                    }) else {
+                        return;
+                    };
                     background
                         .spawn(async move {
                             let Ok(_guard) = writer.lock() else {
@@ -1807,10 +1781,11 @@ mod layout_tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn document_controls_stay_visible_beside_preview(cx: &mut gpui_kit::TestAppContext) {
-        let temporary =
-            std::env::temp_dir().join(format!("keine-header-layout-{}", std::process::id()));
+    fn document_window(
+        name: &str,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (PathBuf, gpui_kit::WindowHandle<DockHost>) {
+        let temporary = std::env::temp_dir().join(format!("keine-{name}-{}", std::process::id()));
         let root = temporary.join("project");
         fs::create_dir_all(root.join("scripts")).unwrap();
         fs::write(
@@ -1850,6 +1825,8 @@ mod layout_tests {
                     ))
                 });
                 *dock_ref.borrow_mut() = Some(dock.downgrade());
+                cx.global_mut::<EditorDocuments>()
+                    .set_dock(session.root(), dock.downgrade());
                 let mut layout = DockLayout::tabs();
                 for name in ["start", "1", "2", "3", "4", "5"] {
                     let panel = WorkbenchPanel::from_payload(
@@ -1872,6 +1849,115 @@ mod layout_tests {
             })
             .unwrap()
         });
+        (temporary, handle)
+    }
+
+    #[gpui_kit::test]
+    fn focused_split_owns_navigation_and_new_documents(cx: &mut gpui_kit::TestAppContext) {
+        let (temporary, handle) = document_window("split-focus", cx);
+        let root = temporary.join("project").canonicalize().unwrap();
+        let left_path = Path::new("scripts/start.shou");
+        let right_path = Path::new("scripts/5.shou");
+        let closed_path = Path::new("scripts/4.shou");
+        let cx = &mut gpui_kit::VisualTestContext::from_window(handle.into(), cx);
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        let (dock, left, right) = cx.update(|window, cx| {
+            let docs = cx.global::<EditorDocuments>();
+            let dock = docs.document_dock(&root).unwrap().0.upgrade().unwrap();
+            let left = docs.panel_for(&root, left_path).unwrap();
+            let right = docs.panel_for(&root, right_path).unwrap();
+            let other = docs.panel_for(&root, closed_path).unwrap();
+            dock.update(cx, |dock, cx| {
+                let group = dock
+                    .layout(DockPlacement::Right)
+                    .unwrap()
+                    .find_panel_node(left)
+                    .unwrap();
+                dock.move_panel(
+                    right,
+                    InsertTarget::Split {
+                        node: group,
+                        placement: Placement::Right,
+                        size: None,
+                    },
+                    window,
+                    cx,
+                );
+                let right_group = dock
+                    .layout(DockPlacement::Right)
+                    .unwrap()
+                    .find_panel_node(right)
+                    .unwrap();
+                dock.move_panel(
+                    other,
+                    InsertTarget::Tabs {
+                        node: right_group,
+                        ix: None,
+                        activate: false,
+                    },
+                    window,
+                    cx,
+                );
+                dock.select_panel(left, window, cx);
+            });
+            navigation::focus_document(&root, right_path, window, cx);
+            (dock, left, right)
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert_eq!(
+                navigation::active_path(&root, cx).as_deref(),
+                Some(right_path)
+            );
+            let editor = cx
+                .global::<EditorDocuments>()
+                .editor_for(&root, left_path)
+                .unwrap()
+                .upgrade()
+                .unwrap();
+            editor.read(cx).focus_handle(cx).focus(window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            assert_eq!(
+                navigation::active_path(&root, cx).as_deref(),
+                Some(left_path)
+            );
+            let docs = cx.global::<EditorDocuments>();
+            let closed = docs
+                .panel_entity_for(&root, closed_path)
+                .unwrap()
+                .upgrade()
+                .unwrap();
+            dock.update(cx, |dock, cx| dock.remove_panel(closed, window, cx));
+            assert_eq!(
+                cx.global::<EditorDocuments>()
+                    .document_dock(&root)
+                    .unwrap()
+                    .1,
+                Some(left)
+            );
+            let path = Path::new("config.yaml");
+            open_workspace_document(&root, path, window, cx);
+            let new = cx
+                .global::<EditorDocuments>()
+                .panel_for(&root, path)
+                .unwrap();
+            let tree = dock.read(cx).layout(DockPlacement::Right).unwrap();
+            assert_eq!(
+                tree.find_panel_node(new).unwrap(),
+                tree.find_panel_node(left).unwrap()
+            );
+            assert_ne!(tree.find_panel_node(new), tree.find_panel_node(right));
+            assert_eq!(navigation::active_path(&root, cx).as_deref(), Some(path));
+        });
+        fs::remove_dir_all(temporary).unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn document_controls_stay_visible_beside_preview(cx: &mut gpui_kit::TestAppContext) {
+        let (temporary, handle) = document_window("header-layout", cx);
         let cx = &mut gpui_kit::VisualTestContext::from_window(handle.into(), cx);
         for width in [1200., 640., 480., 900.] {
             cx.simulate_resize(size(px(width), px(800.)));

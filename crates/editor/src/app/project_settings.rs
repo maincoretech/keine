@@ -768,12 +768,13 @@ mod tests {
     }
     #[test]
     fn project_form_preserves_unrelated_yaml_and_comments() {
-        let source =
-            "# my project\ntitle: Old # title note\nproject:\n  id: demo\ncustom: {keep: true}\n";
+        let source = "# my project\ntitle: Old # title note\nproject: { id: demo }\nadapter: { script: keine }\ncustom: {keep: true}\n";
         let edited = edit_config(
             source,
             &[
                 ("title", Value::String("A: new title".into())),
+                ("project.icon", Value::String("assets/icon.webp".into())),
+                ("script.entry", Value::String("opening".into())),
                 ("features.extra", Value::Bool(true)),
                 (
                     "extra.cg_order",
@@ -787,6 +788,10 @@ mod tests {
         assert!(edited.contains("custom: {keep: true}"));
         let config = GameConfig::from_yaml(&edited).unwrap();
         assert_eq!(config.title, "A: new title");
+        assert_eq!(config.project.id, "demo");
+        assert_eq!(config.project.icon, "assets/icon.webp");
+        assert_eq!(config.adapter.script, "keine");
+        assert_eq!(config.script.entry, "opening");
         assert!(config.features.extra);
         assert_eq!(config.extra.cg_order, ["flower"]);
         assert_eq!(

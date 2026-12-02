@@ -1,8 +1,8 @@
 # FFmpeg bindings build stack patch
 
-Source: official crates.io `ffmpeg-sys-next` 9.0.1, upstream revision
-`ba293c6ffa4a5f2f745df024c96b54b5c94abd84` in
-[rust-ffmpeg-sys](https://github.com/zmwangx/rust-ffmpeg-sys/tree/ba293c6ffa4a5f2f745df024c96b54b5c94abd84).
+Source: official crates.io `ffmpeg-sys-next` 9.1.1, upstream revision
+`e00477ba643ed6505a78da7234909f12d93776d5` in
+[rust-ffmpeg-sys](https://github.com/zmwangx/rust-ffmpeg-sys/tree/e00477ba643ed6505a78da7234909f12d93776d5).
 The upstream WTFPL declaration, normalized manifest, sources and headers are retained.
 The local build-script addition uses the repository's Defold License 1.0.
 
@@ -14,8 +14,8 @@ controlled by `RUST_MIN_STACK`; an explicit worker also covers Cargo builds with
 `--target`, where target rustflags do not apply to host build scripts.
 Worker panics are propagated so Cargo retains the original failure status.
 
-This changes build-time stack allocation only: no dependency versions, enabled
-FFmpeg components, generated API policy, native SDK, or runtime stack settings change.
+The only local source change is the worker in `build.rs`. FFmpeg 9.1 API definitions,
+including the CUDA types used by the public headers, come from upstream.
 The crate is excluded from workspace membership so `--all-features` does not
 enable upstream source-build, GPL, or optional external-codec features.
 

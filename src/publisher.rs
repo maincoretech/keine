@@ -28,8 +28,7 @@ const VIDEO_FEATURE: &str = "video-ffmpeg";
 
 fn project_manifest_error(project: &Path) -> String {
     format!(
-        "release packaging requires a native project (config.yaml) or a LetsGal \
-         project (project.json) at its root ({} has neither)",
+        "release packaging requires a project manifest (config.yaml or project.json) at {}",
         project.display()
     )
 }
@@ -40,13 +39,6 @@ struct PreparedProject {
     identity: Identity,
     benchmark_map: Option<Vec<u8>>,
     icons: PathBuf,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ReleaseSourceKind {
-    Native,
-    WebGal,
-    LetsGal,
 }
 
 pub fn pack_project(
@@ -209,7 +201,7 @@ fn prepare_project(
     }
 
     let languages = loader
-        .languages(&config.adapter.script)
+        .languages_for_project(&content, &config.adapter.script)
         .context("failed to select script adapter")?;
     let scenes = build_program(&config, &content, &languages)?;
     let benchmark_map = benchmark
@@ -240,13 +232,21 @@ fn materialize_release_payload(
     config: &keine_core::config::GameConfig,
     content: &keine_loader::ContentProject,
 ) -> Result<()> {
-    let kind = release_source_kind(config, content)?;
+    let exclusions = release_asset_exclusions(config, content)?;
     let source = source
         .canonicalize()
         .with_context(|| format!("failed to resolve release source {}", source.display()))?;
     fs::create_dir_all(output)?;
     copy_required_release_file(&source, output, Path::new("config.yaml"))?;
     copy_required_release_file(&source, output, Path::new(".keine/compiled/program.bin"))?;
+
+    if let Some(defaults) = content.initial_state()?.encode_for_package()? {
+        fs::write(
+            output.join(keine_loader::ProjectInitialState::PACKAGE_PATH),
+            defaults,
+        )
+        .context("failed to stage project variable defaults")?;
+    }
 
     for mount in content.asset_mounts() {
         let asset_root = mount
@@ -273,31 +273,35 @@ fn materialize_release_payload(
                 "release asset mount cannot cover the complete project root; runtime assets and author sources must have separate paths"
             );
         }
-        copy_runtime_assets(&asset_root, &output.join(relative), kind, Path::new(""))?;
+        copy_runtime_assets(
+            &asset_root,
+            &output.join(relative),
+            exclusions,
+            Path::new(""),
+        )?;
     }
     Ok(())
 }
 
-fn release_source_kind(
+fn release_asset_exclusions(
     config: &keine_core::config::GameConfig,
     content: &keine_loader::ContentProject,
-) -> Result<ReleaseSourceKind> {
-    match content.project_adapter() {
-        Some("letsgal") => Ok(ReleaseSourceKind::LetsGal),
-        Some(adapter) => {
-            bail!("release source exclusion is not defined for project adapter {adapter:?}")
-        }
-        None if config.adapter.script.eq_ignore_ascii_case("keine") => {
-            Ok(ReleaseSourceKind::Native)
-        }
-        None if config.adapter.script.eq_ignore_ascii_case("webgal") => {
-            Ok(ReleaseSourceKind::WebGal)
-        }
-        None => bail!(
-            "release source exclusion is not defined for script adapter {:?}",
-            config.adapter.script
-        ),
+) -> Result<&'static [&'static str]> {
+    if let Some(adapter) = content.project_adapter() {
+        return content.release_asset_exclusions().with_context(|| {
+            format!("release source exclusion is not defined for project adapter {adapter:?}")
+        });
     }
+    if ["keine", "webgal"]
+        .iter()
+        .any(|name| config.adapter.script.eq_ignore_ascii_case(name))
+    {
+        return Ok(&[]);
+    }
+    bail!(
+        "release source exclusion is not defined for script adapter {:?}",
+        config.adapter.script
+    )
 }
 
 fn copy_required_release_file(source: &Path, output: &Path, relative: &Path) -> Result<()> {
@@ -318,12 +322,7 @@ fn copy_required_release_file(source: &Path, output: &Path, relative: &Path) -> 
     Ok(())
 }
 
-fn copy_runtime_assets(
-    from: &Path,
-    to: &Path,
-    kind: ReleaseSourceKind,
-    relative: &Path,
-) -> Result<()> {
+fn copy_runtime_assets(from: &Path, to: &Path, exclusions: &[&str], relative: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -339,13 +338,13 @@ fn copy_runtime_assets(
         }
         if (file_type.is_dir() && is_ignored_directory(&name_text))
             || (!file_type.is_dir() && is_ignored_file(&name_text))
-            || is_adapter_authoring_asset(kind, &relative)
+            || exclusions.iter().any(|path| relative == Path::new(path))
         {
             continue;
         }
         let target = to.join(&name);
         if file_type.is_dir() {
-            copy_runtime_assets(&entry.path(), &target, kind, &relative)?;
+            copy_runtime_assets(&entry.path(), &target, exclusions, &relative)?;
         } else if file_type.is_file() {
             fs::copy(entry.path(), &target)?;
         } else {
@@ -356,10 +355,6 @@ fn copy_runtime_assets(
         }
     }
     Ok(())
-}
-
-fn is_adapter_authoring_asset(kind: ReleaseSourceKind, relative: &Path) -> bool {
-    kind == ReleaseSourceKind::LetsGal && relative == Path::new(".manifest.json")
 }
 
 fn serialize_config_deterministically(config: &keine_core::config::GameConfig) -> Result<String> {
@@ -1276,15 +1271,27 @@ mod tests {
     }
 
     fn assert_compiled_release(archive: &HakutakuArchive) {
-        let files = archive_files(archive);
-        assert_eq!(
-            files,
-            [
-                PathBuf::from(".keine/compiled/program.bin"),
-                PathBuf::from("assets/runtime.webp"),
-                PathBuf::from("config.yaml"),
-            ]
-        );
+        assert_compiled_release_with_defaults(archive, &Default::default());
+    }
+
+    fn assert_compiled_release_with_defaults(
+        archive: &HakutakuArchive,
+        defaults: &keine_loader::ProjectInitialState,
+    ) {
+        let mut expected = vec![
+            PathBuf::from(".keine/compiled/program.bin"),
+            PathBuf::from("assets/runtime.webp"),
+            PathBuf::from("config.yaml"),
+        ];
+        if defaults != &Default::default() {
+            expected.insert(
+                0,
+                PathBuf::from(keine_loader::ProjectInitialState::PACKAGE_PATH),
+            );
+        }
+        assert_eq!(archive_files(archive), expected);
+        let opened = keine_loader::open_hakutaku_archive(archive.clone()).unwrap();
+        assert_eq!(&opened.content.initial_state().unwrap(), defaults);
         let program = archive
             .read(Path::new(".keine/compiled/program.bin"))
             .unwrap();
@@ -1441,13 +1448,23 @@ mod tests {
         .unwrap();
         fs::write(project.join("characters.json"), "{}").unwrap();
         fs::write(project.join("scenes.json"), "{}").unwrap();
-        fs::write(project.join("project.variables.json"), "{}").unwrap();
+        fs::write(project.join("project.variables.json"), r#"{"variables":[{"name":"score","type":"number","defaultValue":5,"persistence":"slot"},{"name":"name","type":"string","defaultValue":"Rin","persistence":"session"},{"name":"ending","type":"bool","defaultValue":true,"persistence":"shared"}]}"#).unwrap();
         fs::write(project.join(".studio/state.json"), "{}").unwrap();
         fs::write(project.join("extensions/author.plugin/config.json"), "{}").unwrap();
 
+        let source = open_project(&project, &keine_loader::LoaderRegistry::default()).unwrap();
+        let defaults = source.content.initial_state().unwrap();
+        assert_eq!(defaults.variables["score"], keine_core::Value::Int(5));
+        assert_eq!(
+            defaults.session_variables["name"],
+            keine_core::Value::Str("Rin".into())
+        );
+        assert_eq!(
+            defaults.shared_variables["ending"],
+            keine_core::Value::Bool(true)
+        );
         let archive = publish_test_archive(&project);
-
-        assert_compiled_release(&archive);
+        assert_compiled_release_with_defaults(&archive, &defaults);
     }
 
     #[test]
@@ -1463,7 +1480,7 @@ mod tests {
         let mut config = keine_core::config::GameConfig::default();
         config.adapter.script = "future-authoring-format".into();
 
-        let error = release_source_kind(&config, &content).unwrap_err();
+        let error = release_asset_exclusions(&config, &content).unwrap_err();
 
         assert!(error.to_string().contains("not defined"));
     }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, BufReader};
+use std::io::{self, BufReader, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -58,12 +58,20 @@ impl PreviewOverlay {
         Ok(Self { root })
     }
 
-    fn write_script(&self, relative_path: &Path, contents: &[u8]) -> io::Result<()> {
+    fn write_script(&self, relative_path: &Path, parts: &[&[u8]]) -> io::Result<()> {
         let target = self.root.join(relative_path);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(target, contents)
+        // Only this session writes its overlay. Keep incomplete writes outside
+        // the script mount until the complete source is ready for reload.
+        let staging = self.root.join("pending-script");
+        let mut file = fs::File::create(&staging)?;
+        for part in parts {
+            file.write_all(part)?;
+        }
+        drop(file);
+        fs::rename(staging, target)
     }
 }
 
@@ -109,6 +117,23 @@ impl Session {
         #[cfg(any(feature = "audio-opus", feature = "audio-seekable"))]
         self.audio_output.take();
         self.lifecycle = LifecycleState::Stopped;
+    }
+
+    fn close_project(&mut self) -> io::Result<()> {
+        self.stop();
+        self.project = None;
+        self.project_path = None;
+        self.document_revision = 0;
+        self.pending_snapshot = None;
+        self.documents.clear();
+        for subdir in ["scripts", "preview-data"] {
+            if let Err(error) = fs::remove_dir_all(self.overlay.root.join(subdir))
+                && error.kind() != io::ErrorKind::NotFound
+            {
+                return Err(error);
+            }
+        }
+        fs::create_dir(self.overlay.root.join("scripts"))
     }
 
     fn stop_audition(&mut self) {
@@ -548,10 +573,19 @@ fn handle(
             ErrorCode::InvalidRequest,
             "hello may only be sent once".into(),
         )),
+        ClientCommand::OpenProject { .. } | ClientCommand::CloseProject if runtime.is_some() => {
+            Err((
+                ErrorCode::InvalidRequest,
+                "Stop Preview before switching projects".into(),
+            ))
+        }
         ClientCommand::OpenProject { path } => match open_project(path, loader) {
-            Ok(project) => {
-                session.stop();
-                session.documents.clear();
+            Ok(mut project) => {
+                session.close_project().map_err(internal_error)?;
+                project
+                    .content
+                    .set_script_snapshots(&session.overlay.root)
+                    .map_err(internal_error)?;
                 let root = project.root.clone();
                 let title = project.config.title.clone();
                 session.project_path = Some(root.clone());
@@ -562,12 +596,7 @@ fn handle(
             Err(error) => Err((ErrorCode::ProjectOpenFailed, format!("{error:#}"))),
         },
         ClientCommand::CloseProject => {
-            session.stop();
-            session.project = None;
-            session.project_path = None;
-            session.pending_snapshot = None;
-            session.documents.clear();
-            session.lifecycle = LifecycleState::Stopped;
+            session.close_project().map_err(internal_error)?;
             Ok(ServerResponse::ProjectClosed)
         }
         ClientCommand::Validate => {
@@ -575,10 +604,10 @@ fn handle(
                 return Err((ErrorCode::ProjectNotOpen, "no project is open".into()));
             };
             let languages = loader
-                .languages(&project.config.adapter.script)
+                .languages_for_project(&project.content, &project.config.adapter.script)
                 .map_err(|error| (ErrorCode::ValidationFailed, format!("{error:#}")))?;
             validate_project(&project.config, &project.content, &languages)
-                .map(ServerResponse::Validation)
+                .and_then(validation_response)
                 .map_err(|error| (ErrorCode::ValidationFailed, format!("{error:#}")))
         }
         ClientCommand::BeginDocumentSnapshot {
@@ -797,7 +826,7 @@ fn commit_snapshot(
     })?;
     session
         .overlay
-        .write_script(&pending.path, &pending.bytes)
+        .write_script(&pending.path, &[&pending.bytes])
         .map_err(internal_error)?;
     session
         .documents
@@ -868,11 +897,18 @@ fn apply_patch(
             "patched preview source exceeds the 1 MiB document limit".into(),
         ));
     }
-    document.splice(range, replacement.iter().copied());
     session
         .overlay
-        .write_script(&path, document)
+        .write_script(
+            &path,
+            &[
+                &document[..range.start],
+                replacement,
+                &document[range.end..],
+            ],
+        )
         .map_err(internal_error)?;
+    document.splice(range, replacement.iter().copied());
     session.document_revision = revision;
     let reload = reload_live_source(runtime, revision);
     Ok(ServerResponse::SnapshotApplied {
@@ -894,11 +930,7 @@ fn reload_live_source(runtime: Option<&mut World>, revision: u64) -> Option<Prev
                 .and_then(|error| {
                     Some(keine_authoring::Diagnostic {
                         level: keine_authoring::DiagnosticLevel::Error,
-                        path: confined_script_path(&if error.path.starts_with("scripts") {
-                            error.path.clone()
-                        } else {
-                            Path::new("scripts").join(&error.path)
-                        })?,
+                        path: confined_script_path(&Path::new("scripts").join(&error.path))?,
                         line: error.diagnostic.span.line,
                         column: error.diagnostic.span.column,
                         message: bounded_reload_message(&error.diagnostic.message),
@@ -910,6 +942,30 @@ fn reload_live_source(runtime: Option<&mut World>, revision: u64) -> Option<Prev
             }
         }
     })
+}
+
+fn validation_response(mut report: keine_authoring::ValidationReport) -> Result<ServerResponse> {
+    // Reserve room for the two request IDs, enum tag, lengths and counts:
+    // each is at most ten bytes in postcard. The CLI keeps the full report.
+    const FRAME_OVERHEAD: usize = 128;
+    report
+        .title
+        .truncate(report.title.floor_char_boundary(4096));
+    let mut remaining = keine_authoring::MAX_MESSAGE_BYTES - FRAME_OVERHEAD - report.title.len();
+    let mut count = 0;
+    for diagnostic in &mut report.diagnostics {
+        diagnostic
+            .message
+            .truncate(diagnostic.message.floor_char_boundary(4096));
+        let encoded = postcard::experimental::serialized_size(diagnostic)?;
+        let Some(rest) = remaining.checked_sub(encoded) else {
+            break;
+        };
+        remaining = rest;
+        count += 1;
+    }
+    report.diagnostics.truncate(count);
+    Ok(ServerResponse::Validation(report))
 }
 
 fn bounded_reload_message(message: &str) -> String {
@@ -1172,6 +1228,104 @@ mod tests {
             "fixed"
         );
         assert!(world.resource::<ContinuationCheckpoint>().generation() > checkpoint);
+    }
+
+    #[test]
+    fn validation_uses_accepted_snapshots_until_the_project_changes() {
+        let mut session = Session::new(&format!("project-switch-{}", std::process::id())).unwrap();
+        let loader = LoaderRegistry::default();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-smoke");
+        let open = ClientCommand::OpenProject { path: root.clone() };
+        let document = Path::new("scripts/main.shou");
+        let source = b"scene start { goto(missing) }";
+
+        handle(&loader, &mut session, None, &open).unwrap();
+        begin_snapshot(&mut session, document, 1, source.len() as u32).unwrap();
+        append_snapshot(&mut session, 1, 0, source).unwrap();
+        commit_snapshot(&mut session, None, 1).unwrap();
+        let validate = |session: &mut Session| {
+            let ServerResponse::Validation(report) =
+                handle(&loader, session, None, &ClientCommand::Validate).unwrap()
+            else {
+                panic!("expected validation response");
+            };
+            report.errors
+        };
+        assert!(validate(&mut session) > 0);
+        begin_snapshot(&mut session, document, 2, 1).unwrap();
+        let marker = session.overlay.root.join("preview-data/previous");
+        fs::create_dir(marker.parent().unwrap()).unwrap();
+        fs::write(&marker, "old data").unwrap();
+
+        handle(&loader, &mut session, None, &open).unwrap();
+        assert_eq!(validate(&mut session), 0);
+        assert_eq!(session.document_revision, 0);
+        assert!(session.documents.is_empty() && session.pending_snapshot.is_none());
+        assert!(!session.overlay.root.join(document).exists() && !marker.exists());
+    }
+
+    #[test]
+    fn large_validation_reports_fit_one_frame_and_keep_error_totals() {
+        use keine_authoring::{Diagnostic, DiagnosticLevel, ValidationReport};
+        let diagnostic = Diagnostic {
+            level: DiagnosticLevel::Error,
+            path: "scripts/nested/main.shou".into(),
+            line: 1,
+            column: 1,
+            message: "题".repeat(2000),
+        };
+        let response = validation_response(ValidationReport {
+            errors: 100,
+            diagnostics: vec![diagnostic; 100],
+            ..Default::default()
+        })
+        .unwrap();
+        let mut bytes = Vec::new();
+        write_message(
+            &mut bytes,
+            &ServerMessage {
+                generation: u64::MAX,
+                request_id: u64::MAX,
+                response,
+            },
+        )
+        .unwrap();
+        let Some(ServerMessage {
+            response: ServerResponse::Validation(report),
+            ..
+        }) = read_message(&mut &bytes[..]).unwrap()
+        else {
+            panic!("expected a validation report")
+        };
+        assert_eq!(report.errors, 100);
+        assert!((1..100).contains(&report.diagnostics.len()));
+        assert!(report.diagnostics[0].message.starts_with('题'));
+    }
+
+    #[test]
+    fn failed_overlay_write_keeps_patch_retryable() {
+        let mut session = Session::new(&format!("patch-retry-{}", std::process::id())).unwrap();
+        let path = Path::new("scripts/main.shou");
+        let previous = b"old text";
+        session.overlay.write_script(path, &[previous]).unwrap();
+        session.documents.insert(path.to_owned(), previous.to_vec());
+        session.document_revision = 1;
+        let staging = session.overlay.root.join("pending-script");
+        fs::create_dir(&staging).unwrap();
+
+        assert!(apply_patch(&mut session, None, path, 1, 2, 3, 3, b" new").is_err());
+        assert_eq!(session.document_revision, 1);
+        assert_eq!(&session.documents[path], previous);
+        assert_eq!(fs::read(session.overlay.root.join(path)).unwrap(), previous);
+
+        fs::remove_dir(staging).unwrap();
+        apply_patch(&mut session, None, path, 1, 2, 3, 3, b" new").unwrap();
+        assert_eq!(session.document_revision, 2);
+        assert_eq!(&session.documents[path], b"old new text");
+        assert_eq!(
+            fs::read(session.overlay.root.join(path)).unwrap(),
+            b"old new text"
+        );
     }
 
     #[test]

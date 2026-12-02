@@ -7,9 +7,9 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::fs;
 
-use super::{ProjectDebugCursor, ProjectInitialState, StructuredSceneLoader, structured_project};
-use crate::source_input::SourceReader;
-use crate::{AdaptedProject, LoadedScene, ProjectAdapter, SourceMount};
+use super::{ProjectDebugCursor, ProjectInitialState, StructuredSceneLoader};
+use crate::content::input::SourceReader;
+use crate::{AdaptedProject, ContentProject, LoadedScene, ProjectAdapter, SourceMount};
 use anyhow::{Context, Result, bail};
 
 use model::{
@@ -57,7 +57,8 @@ impl ProjectAdapter for LetsGalProjectAdapter {
         let config = compile::game_config(&project, &manifest, dialogue_behavior.as_ref());
         let assets = root.join("assets");
         let source = SourceMount::assets("letsgal", assets.display().to_string(), assets);
-        let content = structured_project(root.clone(), vec![source], Arc::new(*self));
+        let content =
+            ContentProject::with_structured_scenes(root.clone(), vec![source], Arc::new(*self));
         Ok(AdaptedProject {
             format: "letsgal",
             root,
@@ -106,7 +107,6 @@ impl StructuredSceneLoader for LetsGalProjectAdapter {
                     | "scenes.json"
                     | "project.variables.json"
                     | ".manifest.json"
-                    | "state.json"
             )
         ) || path
             .components()
@@ -126,6 +126,10 @@ impl StructuredSceneLoader for LetsGalProjectAdapter {
             &manifest,
             dialogue_behavior.as_ref(),
         )))
+    }
+
+    fn release_asset_exclusions(&self) -> Option<&'static [&'static str]> {
+        Some(&[".manifest.json"])
     }
 
     fn is_debug_cursor_change(&self, path: &Path) -> bool {
@@ -334,10 +338,13 @@ mod tests {
                 .bg_path("new"),
             "backgrounds/new.png"
         );
-        let scenes = project.content.scene_loader().unwrap().load(&root).unwrap();
+        let languages = crate::LoaderRegistry::empty()
+            .languages_for_project(&project.content, &project.config.adapter.script)
+            .unwrap();
+        let scenes = crate::load_scenes_with(&project.content, &languages).unwrap();
         assert!(scenes.iter().any(|scene| scene.name == "start"));
         assert!(scenes.iter().any(|scene| scene.name == "f"));
-        assert!(adapter.accepts_change(&root.join(".studio/state.json")));
+        assert!(!adapter.accepts_change(&root.join(".studio/state.json")));
         assert!(adapter.accepts_change(
             &root.join("extensions/avg.internal.default-shell/ui/dialogue-box.json")
         ));

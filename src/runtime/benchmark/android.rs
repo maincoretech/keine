@@ -42,12 +42,7 @@ fn parse_request(bytes: &[u8]) -> Result<Request> {
             Ok(std::ffi::OsString::from(arg))
         })
         .collect::<Result<Vec<_>>>()?;
-    let CliCommand::Run {
-        mode,
-        editor_sync: false,
-        ..
-    } = parse(&args)?
-    else {
+    let CliCommand::Run { mode, .. } = parse(&args)? else {
         bail!("only performance requests are allowed");
     };
     match &mode {

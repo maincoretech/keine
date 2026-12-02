@@ -11,15 +11,11 @@ Eiyashou 是 Kēne 的剧本语言，脚本使用 UTF-8 编码，扩展名为 `.
 
 ```yaml
 title: My first story
-project:
-  id: my-first-story
-adapter:
-  script: keine
-script:
-  version: 2
-  entry: start
-  assets: assets.yaml
+project: { id: my-first-story }
+adapter: { script: keine }
 ```
+
+省略 `script.entry` 时从 `start` 场景开始。其他字段与默认值见[工程配置 API](config.md)。
 
 `assets.yaml`：
 
@@ -80,7 +76,7 @@ cargo dev /path/to/my-first-story
 
 ```text
 project/
-├── config.yaml        project.id、adapter.script: keine、script.entry
+├── config.yaml        标题、发行 ID、脚本语言
 ├── assets.yaml        backgrounds / figures / voices / bgm / se / videos / particles / luts
 ├── characters.yaml    characters: { rin: { name: 凛 } }
 ├── objects.yaml       可选迁移对象/前缀映射
@@ -88,47 +84,7 @@ project/
 └── assets/            清单里的工程相对路径
 ```
 
-```yaml
-title: Example
-project:
-  id: my-game
-adapter:
-  script: keine
-script:
-  version: 2
-  entry: start
-  assets: assets.yaml
-  characters: characters.yaml
-```
-
-清单条目可写 `room: assets/room.webp`，或 `{ path: assets/room.webp, tags: [interior] }`。
-音频条目（`bgm` / `voices` / `se`）还可填写 `gain_db`，例如：
-
-```yaml
-bgm:
-  night: {path: assets/night.opus, tags: [night], gain_db: -3.5}
-```
-
-`gain_db` 默认 0，接受 −60…+12 的有限数值，作为固定素材增益，与剧本音量、玩家音量及
-淡入淡出相乘；不重写音频、不压缩动态。Editor 可离线分析并建议值，支持原声/调整后试听与撤销。
-发行器将增益解析到 `config.yaml` 的 `audio.*_gain_db` 逻辑路径映射，运行时不再读取素材清单。
-
-角色可包含 Editor 显示预置；只影响之后显式插入的命令，不改变已有剧本的运行行为：
-
-```yaml
-characters:
-  rin:
-    name: 凛
-    expressions: { smile: [rin_smile] }
-    display:
-      position: right         # left / center / right
-      x: 24                   # 1920×1080 设计空间的整数像素偏移
-      y: -10
-      height_percent: 85      # 1–400；省略或 null 使用自然尺寸
-      enter: enter_from_right # enter / enter_from_bottom / enter_from_left / enter_from_right；省略为无
-      exit: exit              # 省略为无
-      duration_ms: 300        # 0–60000；默认 500
-```
+素材路径、增益和角色预置的写法见[工程配置 API](config.md)。
 
 资源、角色和对象使用不加引号的 ID；普通工程不需要对象映射。`none`、`*` 等特殊写法的含义由具体命令决定。
 脚本 ID 中的下划线合法；仓库文件布局规则不限制作者 ID。

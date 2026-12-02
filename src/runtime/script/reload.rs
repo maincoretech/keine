@@ -1,4 +1,4 @@
-//! Background script rebuilds and legacy Editor cursor polling.
+//! Background script rebuilds.
 use super::restart_after_program_reload;
 /// Preserve the loader location through anyhow so Preview can navigate errors.
 #[derive(Debug)]
@@ -21,23 +21,12 @@ impl std::fmt::Display for ReloadDiagnostic {
 impl std::error::Error for ReloadDiagnostic {}
 
 #[cfg(feature = "hot-reload")]
-use super::seek::try_sync_editor_cursor;
-#[cfg(feature = "hot-reload")]
 use super::{TickContext, TypewriterClock};
 use crate::runtime::resources::{LocalAssetManifest, LocalSceneAssets};
 use anyhow::Context as ContextExt;
 use bevy::prelude::*;
 use keine_core::{Program, State, config::GameConfig};
 use keine_loader::{Diagnostic, DiagnosticLevel};
-
-#[cfg(feature = "hot-reload")]
-#[derive(Default)]
-pub(super) struct EditorCursorSync {
-    remaining_frames: u8,
-    poll_elapsed: f32,
-    last: Option<keine_loader::ProjectDebugCursor>,
-    force: bool,
-}
 
 #[cfg(feature = "hot-reload")]
 #[derive(Default)]
@@ -61,27 +50,12 @@ pub(crate) struct HotReloadBuild {
 }
 
 #[cfg(feature = "hot-reload")]
-const EDITOR_CURSOR_POLL_SECONDS: f32 = 0.2;
-
-#[cfg(feature = "hot-reload")]
-pub(super) fn reload_scripts_if_changed(
-    context: &mut TickContext<'_, '_>,
-    delta_seconds: f32,
-) -> bool {
-    let changes = context
+pub(super) fn reload_scripts_if_changed(context: &mut TickContext<'_, '_>) -> bool {
+    let source_change_count = context
         .watcher
         .as_ref()
-        .and_then(|watcher| watcher.0.lock().ok().map(|watcher| watcher.drain()))
+        .and_then(|watcher| watcher.0.lock().ok().map(|watcher| watcher.drain().len()))
         .unwrap_or_default();
-
-    let cursor_changed = changes
-        .iter()
-        .any(|path| context.content.is_debug_cursor_change(path));
-    let source_change_count = changes
-        .iter()
-        .filter(|path| !context.content.is_debug_cursor_change(path))
-        .count();
-    let editor_sync = context.editor_sync.is_some();
 
     let mut changed = false;
     if source_change_count > 0 {
@@ -108,10 +82,6 @@ pub(super) fn reload_scripts_if_changed(
                     );
                     changed |= restarted;
                     log::info!("reloaded {change_count} changed project source(s)");
-                    if editor_sync && restarted {
-                        context.editor_cursor_sync.force = true;
-                        context.editor_cursor_sync.remaining_frames = 8;
-                    }
                 }
                 Err(error) => log::error!("failed to reload project sources: {error:#}"),
             }
@@ -124,45 +94,6 @@ pub(super) fn reload_scripts_if_changed(
         &context.config.0,
     ) {
         log::error!("failed to start project hot reload: {error:#}");
-    }
-    if cursor_changed && editor_sync {
-        context.editor_cursor_sync.remaining_frames = 8;
-    }
-    if editor_sync {
-        context.editor_cursor_sync.poll_elapsed += delta_seconds.max(0.0);
-        if context.editor_cursor_sync.poll_elapsed >= EDITOR_CURSOR_POLL_SECONDS {
-            context.editor_cursor_sync.poll_elapsed %= EDITOR_CURSOR_POLL_SECONDS;
-            context.editor_cursor_sync.remaining_frames =
-                context.editor_cursor_sync.remaining_frames.max(1);
-        }
-    }
-    let reload_in_flight =
-        context.hot_reload.running.is_some() || context.hot_reload.pending_change_count > 0;
-    if context.editor_cursor_sync.remaining_frames > 0 && !reload_in_flight {
-        let force = context.editor_cursor_sync.force;
-        match try_sync_editor_cursor(
-            &context.content,
-            context.state.bypass_change_detection(),
-            &context.asset_manifest,
-            &mut context.editor_cursor_sync.last,
-            force,
-        ) {
-            Ok(Some(cursor_changed)) => {
-                changed |= cursor_changed;
-                context.editor_cursor_sync.remaining_frames = 0;
-                context.editor_cursor_sync.force = false;
-            }
-            Ok(None) => {
-                context.editor_cursor_sync.remaining_frames = 0;
-                context.editor_cursor_sync.force = false;
-            }
-            Err(error) => {
-                context.editor_cursor_sync.remaining_frames -= 1;
-                if context.editor_cursor_sync.remaining_frames == 0 {
-                    log::warn!("failed to synchronize Studio debug position: {error:#}");
-                }
-            }
-        }
     }
     if changed {
         context.checkpoint.reset(&context.state);
@@ -504,7 +435,7 @@ mod tests {
                         worker: worker.take().unwrap(),
                     });
                     context.hot_reload.pending_change_count = usize::from(superseded);
-                    assert!(!reload_scripts_if_changed(&mut context, 0.0));
+                    assert!(!reload_scripts_if_changed(&mut context));
                     assert_eq!(context.state.0, before);
                     assert_eq!(context.checkpoint.generation(), generation);
                 })
@@ -552,7 +483,7 @@ mod tests {
                 context.typewriter_clock.cursor = 1;
                 context.typewriter_clock.pause = TypewriterPause::Timed(0.1);
                 *context.auto_timer = 0.2;
-                assert!(reload_scripts_if_changed(&mut context, 0.0));
+                assert!(reload_scripts_if_changed(&mut context));
                 assert!(matches!(
                     context.typewriter_clock.pause,
                     TypewriterPause::Idle

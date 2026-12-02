@@ -478,12 +478,15 @@ fn ensure_workspace_document(
     cx: &mut App,
 ) {
     let existing = cx.global::<EditorDocuments>().panel_for(root, relative);
-    let Some((dock, document_node)) = cx.global::<EditorDocuments>().document_dock(root) else {
+    let Some((dock, remembered)) = cx.global::<EditorDocuments>().document_dock(root) else {
         return;
     };
     if let Some(panel) = existing {
         if activate {
-            let _ = dock.update(cx, |dock, cx| dock.select_panel(panel, window, cx));
+            let _ = dock.update(cx, |dock, cx| {
+                dock::reveal_panel_dock(dock, panel, window, cx);
+                dock.select_panel(panel, window, cx);
+            });
             navigation::focus_document(root, relative, window, cx);
         }
         return;
@@ -526,10 +529,11 @@ fn ensure_workspace_document(
     let document_panels = documents.document_panels(root);
     let output = documents.tool_panel(root, OUTPUT_PANEL);
     let _ = dock.update(cx, |dock, cx| {
-        let target = dock::document_insert_target(dock, document_node, &document_panels, output);
+        let target = dock::document_insert_target(dock, remembered, &document_panels, output);
         dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
         dock.move_panel(panel_id, target, window, cx);
         if activate {
+            dock::reveal_panel_dock(dock, panel_id, window, cx);
             dock.select_panel(panel_id, window, cx);
         } else {
             for panel in selected {

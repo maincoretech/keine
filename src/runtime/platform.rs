@@ -25,9 +25,7 @@ pub(crate) use super::android::backup::{request_backup, take_backup_result};
 pub(crate) use super::android::haptics::ui_feedback as ui_haptic_feedback;
 
 use crate::render::blur::{DialogCamera, SceneBlurCamera, UiBlurCamera};
-use crate::runtime::resources::{
-    AssetLoadingGate, DialogueLengthCache, EditorSyncSession, GameState,
-};
+use crate::runtime::resources::{AssetLoadingGate, DialogueLengthCache, GameState};
 use crate::scene::audio::AudioAnimationActivity;
 use crate::ui::activity::UiAnimationActivity;
 use crate::ui::control_bar::{AutoHideTiming, ButtonAction, QuickPreviewSurface, ToggleStates};
@@ -494,7 +492,6 @@ pub(crate) struct LifecycleContext<'w, 's> {
     monitors: Query<'w, 's, &'static Monitor>,
     benchmark: Option<Res<'w, crate::ui::performance::RuntimeCaptureConfig>>,
     startup_capture: Option<Res<'w, crate::ui::performance::StartupCapture>>,
-    editor_sync: Option<Res<'w, EditorSyncSession>>,
     authoring_preview: Option<Res<'w, super::preview::AuthoringPreviewSession>>,
 }
 
@@ -515,7 +512,6 @@ pub(crate) fn update_lifecycle(
         .windows
         .single()
         .is_ok_and(|(window, _)| window.focused);
-    let studio_sync = context.editor_sync.is_some();
     let companion_preview = context.authoring_preview.is_some();
     let preview_settling = context
         .authoring_preview
@@ -524,8 +520,7 @@ pub(crate) fn update_lifecycle(
         .is_some_and(|until| Instant::now() < until);
     // A companion Preview keeps playing while the user edits in the other
     // window; winit still sleeps on unchanged frames in both focus states.
-    let pause_for_background =
-        should_pause_for_background(focused, studio_sync || companion_preview);
+    let pause_for_background = should_pause_for_background(focused, companion_preview);
     let auto_hide = context
         .auto_hide
         .lifecycle(context.real_time.elapsed_secs(), &context.toggles);
@@ -545,10 +540,9 @@ pub(crate) fn update_lifecycle(
     }
     let benchmark_active = context.benchmark.as_ref().is_some_and(|c| c.continuous)
         || context.startup_capture.is_some();
-    let next = if benchmark_active || (studio_sync && !focused && !companion_preview) {
+    let next = if benchmark_active {
         // A benchmark must keep measuring the render loop even when the
-        // current visual-novel frame itself is static. Studio synchronization
-        // likewise remains fully live while the user works in another window.
+        // current visual-novel frame itself is static.
         RuntimeActivity::Active
     } else if pause_for_background {
         RuntimeActivity::Background
@@ -559,7 +553,6 @@ pub(crate) fn update_lifecycle(
         || context.ui.0
         || context.audio.0
         || (*context.input_scope == crate::ui::input_scope::UiInputScope::Stage
-            && (!studio_sync || companion_preview)
             && crate::runtime::script_driver::needs_resume(&context.state))
         // Tick does not run the auto timer outside Stage or while presentation is blocked.
         // Timed presentation work is covered by core_is_animating above;
@@ -603,14 +596,13 @@ pub(crate) fn update_lifecycle(
     if winit.focused_mode != focused_mode {
         winit.focused_mode = focused_mode;
     }
-    let unfocused_mode =
-        if retiring_targets || benchmark_active || studio_sync && !companion_preview {
-            active_mode
-        } else if companion_preview {
-            focused_mode
-        } else {
-            UpdateMode::reactive_low_power(reactive_wait)
-        };
+    let unfocused_mode = if retiring_targets || benchmark_active {
+        active_mode
+    } else if companion_preview {
+        focused_mode
+    } else {
+        UpdateMode::reactive_low_power(reactive_wait)
+    };
     if winit.unfocused_mode != unfocused_mode {
         winit.unfocused_mode = unfocused_mode;
     }
@@ -655,14 +647,14 @@ fn active_update_mode(refresh_rate_millihertz: Option<u32>) -> UpdateMode {
     UpdateMode::Continuous
 }
 
-const fn should_pause_for_background(focused: bool, studio_sync: bool) -> bool {
-    !focused && !studio_sync
+const fn should_pause_for_background(focused: bool, companion_preview: bool) -> bool {
+    !focused && !companion_preview
 }
 
 #[derive(Component)]
 pub(crate) struct BackgroundPausedAudio;
 
-/// Pause every Bevy/rodio sink when a non-Studio window loses focus.
+/// Pause audio while the runtime is in the background.
 ///
 /// The marker distinguishes lifecycle-paused audio from tracks the player or
 /// UI had already paused, so focus recovery never starts something it does not
@@ -1977,7 +1969,7 @@ mod tests {
     }
 
     #[test]
-    fn only_studio_sync_keeps_running_without_focus() {
+    fn only_companion_preview_keeps_running_without_focus() {
         assert!(!should_pause_for_background(false, true));
         assert!(should_pause_for_background(false, false));
         assert!(!should_pause_for_background(true, false));

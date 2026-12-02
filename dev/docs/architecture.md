@@ -9,7 +9,7 @@
 keine/
 ├── crates/
 │   ├── core/        Bevy-free：typed Action / Program / State、表达式、确定性执行
-│   ├── loader/      Bevy-free：asset / editor / script / store adapters、内容与诊断
+│   ├── loader/      Bevy-free：project / asset / script / store adapters、内容与诊断
 │   ├── authoring/   Bevy-free：Editor–Engine 二进制协议
 │   ├── editor/      GPUI 工作台、源文档、文件与资源、Preview 客户端
 │   └── media/       有界原生 WebP 解码
@@ -31,14 +31,14 @@ keine/
 | Owner | 直接依赖与职责边界 |
 | --- | --- |
 | `keine-core` | typed Action / Program / State、表达式和确定性执行；不依赖其他 Kēne crate 或 Bevy |
-| `keine-loader` | 依赖 Core、Hakutaku Core；适配源工程/挂载内容，产生 typed Program 与诊断 |
+| `keine-loader` | 依赖 Core、Hakutaku Core；打开工程、挂载内容，提供带诊断的类型化场景 |
 | `keine-authoring` | 独立的版本化消息结构与有界分帧；不依赖 Core、Loader 或 UI |
 | `keine-media` | 有界 WebP 解码；可选 `icons` 支持图标输入，不拥有场景或文件事务 |
 | `keine` | Bevy 宿主，依赖 Core、Loader、Authoring、Media；`publisher` 才引入 Hakutaku Pack |
 | `keine-editor` | GPUI 工作台，依赖 Core、Loader、Authoring、Media；Bevy 仅用于 dev-dependencies |
 
 Runtime 只消费 typed `Program` / `State`，
-不解析 Editor JSON、工程兼容字段或包格式细节。外部编辑器逻辑留在 editor adapter。
+不解析 Editor JSON、工程兼容字段或包格式细节。
 已有 Rust 模块/API 名保持兼容，文件按目录职责组织；不新增通用 backend、主题或插件框架。
 
 `Flow.when` 保留兼容表达式的 truthy 判定；仅假条件跳过动作。求值失败返回
@@ -46,7 +46,7 @@ Runtime 只消费 typed `Program` / `State`，
 源码映射，不继续执行后续动作。原始求值原因保留在日志；不将失败解释为 false。
 
 ```text
-作者工程 → Loader adapters / 校验 → Program
+作者工程 → Loader 适配和校验 → LoadedScene → Core Program
 Program + 输入/宿主 → Runtime 调度 / Core 执行 → State → Scene / UI → Render
 Editor 源文档 → Authoring IPC → 独立 Engine Preview（临时持久化根）
 作者工程 → publisher 编译/规范媒体检查 → Hakutaku Pack → 发行包
@@ -66,7 +66,7 @@ Runtime 内部按以下职责定位代码，原有入口继续由对应模块导
 | `runtime/bootstrap.rs` | CLI 分派、工程打开/校验、App 与相机组装 |
 | `runtime/benchmark/workloads.rs` / `report.rs` | 共用测试负载与目标定位 / 有界子进程采样和报告 |
 | `runtime/tick.rs` | 每帧播放调度、文字时钟、演出推进；统一维护执行顺序 |
-| `runtime/script/reload.rs` | 后台脚本重建、完成后的状态安装、旧 Editor 光标轮询 |
+| `runtime/script/reload.rs` | 后台脚本重建与完成后的状态安装 |
 | `runtime/preview/seek.rs` | Editor 源位置定位、确定性重放与 Program 替换后的状态重建 |
 
 `reload` / `seek` 由 `tick` 装配为内部子模块，已有 `tick::*` 调用路径保持兼容。
@@ -99,7 +99,31 @@ Core 的 `visit_presentation_blocks` 提供类型化、无分配且可提前停�
 | 编译 Program | envelope 1 / IR 7 | [`compiled.rs`](../../crates/loader/src/compiled.rs) |
 | 存档 / 设置 / 窗口 | 11 / 4 / 1 | Loader Store adapter / Storage / Runtime window |
 | Editor–Engine IPC | 13 | [`authoring`](../../crates/authoring/src/lib.rs)；两端成对更新 |
-| Hakutaku | 库 0.2.3 / wire v2 | 固定 Git revision；[发行指南](release.md#hakutaku-023--v2) |
+| Hakutaku | 库 0.2.4 / wire v2 | 固定 Git revision；[发行指南](release.md#hakutaku-024--v2) |
+
+适配器提供初始变量时，发布器将它们写入包内的 `.keine/compiled/initial-state-v1.json`。
+只有 `program.bin` 的旧包仍从空的变量表开始。
+
+## Loader 与适配器
+
+`keine-loader` 提供工程读取和场景加载。适配器是 Loader 内为一种输入格式实现的读法。
+工程从 `open_project_or_directory` 打开，得到配置和只读的 `ContentProject`。
+
+| 输入 | 场景从哪里来 |
+| --- | --- |
+| 含 `config.yaml` 的目录 | 按 `adapter.script` 选脚本解析器，扫描并合并各挂载的剧本。Eiyashou 另外解析项目清单。 |
+| LetsGal 工程 | 工程适配器读取章节和块数据，直接编译为场景。 |
+| Hakutaku 发行包 | 工程适配器读取包内编译文件，交出已经编译的场景。 |
+
+三条路径汇合为带诊断的 `LoadedScene`，运行时用其中的动作构建 Core `Program`。
+工程适配器已经提供场景时，Loader 跳过文本解析。发行器从工程适配器读取仅供创作的素材路径。
+`migrate` 复用场景加载结果，再写出 `.shou` 工程。`adapter.asset` 控制目录来源的挂载，
+`adapter.store` 选择存档编解码，两者独立于脚本语言。
+默认模板显式使用 `adapter.script: keine`。省略选择时，旧配置仍按 WebGAL 读取。
+
+入口见 [`adapter/project`](../../crates/loader/src/adapter/project.rs)，通用场景加载见
+[`content/scenes`](../../crates/loader/src/content/scenes.rs)，Eiyashou 工程逻辑见
+[`content/native`](../../crates/loader/src/content/native.rs)。
 
 ## 内容与资源
 
@@ -231,7 +255,7 @@ release/
 
 编译 Program envelope v1 / IR schema v7 保存 typed 内容；发行资源由 allowlist 重建。
 包中不包含 `.shou`、WebGAL 脚本、LetsGal 作者工程或 publisher identity。
-Hakutaku 的字节布局以[锁定依赖的格式规范](https://github.com/maincoretech/hakutaku/blob/fd231fb2bf6e7eb4c7f7c30a3dd98c17b6d50827/docs/FORMAT.md)为准；Kēne 不维护第二套 wire spec。
+Hakutaku 的字节布局以[锁定依赖的格式规范](https://github.com/maincoretech/hakutaku/blob/16f79589aaf1ac96bf895171572fdc601f7f8cee/docs/FORMAT.md)为准；Kēne 不维护第二套 wire spec。
 每个文件直接引用物理块；快照更新复用旧块并原子切换。随机读取不先解密整包到磁盘。
 签名和 AEAD 保证身份与完整性；离线内嵌密钥不承诺抵抗能调试客户端的攻击者。
 Loader 将 publisher 的随机密钥拆分转换成每次 bundle 变化的逐字重建代码，

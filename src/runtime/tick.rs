@@ -7,9 +7,7 @@ use keine_core::runtime::animation::{preset_final_transform, sample_preset};
 use keine_core::step;
 
 use crate::runtime::platform::InputActions;
-use crate::runtime::resources::{
-    AssetLoadingGate, DialogueLengthCache, EditorSyncSession, GameState,
-};
+use crate::runtime::resources::{AssetLoadingGate, DialogueLengthCache, GameState};
 #[cfg(feature = "hot-reload")]
 use crate::runtime::resources::{
     ContentProjectResource, LocalAssetManifest, ScriptLanguages, ScriptWatcherResource,
@@ -21,13 +19,12 @@ use crate::ui::input_scope::UiInputScope;
 #[path = "script/reload.rs"]
 pub(super) mod reload;
 #[cfg(feature = "hot-reload")]
-use reload::{EditorCursorSync, HotReloadPipeline, reload_scripts_if_changed};
+use reload::{HotReloadPipeline, reload_scripts_if_changed};
 
 #[path = "preview/seek.rs"]
 mod seek;
 pub(crate) use seek::{
-    restart_after_program_reload, seek_editor_state, sync_editor_cursor,
-    sync_editor_source_position,
+    restart_after_program_reload, seek_editor_state, sync_editor_source_position,
 };
 
 #[derive(Default)]
@@ -101,14 +98,10 @@ pub struct TickContext<'w, 's> {
     loading: Res<'w, AssetLoadingGate>,
     vocal_playback: Option<Res<'w, crate::scene::audio::VocalPlayback>>,
     vocals: Query<'w, 's, Option<&'static AudioSink>, With<crate::scene::audio::VocalPlayer>>,
-    editor_sync: Option<Res<'w, EditorSyncSession>>,
-    authoring_preview: Option<Res<'w, super::preview::AuthoringPreviewSession>>,
     returning_to_title: Option<Res<'w, crate::ui::title::ReturnToTitleTransition>>,
     auto_timer: Local<'s, f64>,
     typewriter_clock: Local<'s, TypewriterClock>,
     checkpoint_generation: Local<'s, u64>,
-    #[cfg(feature = "hot-reload")]
-    editor_cursor_sync: Local<'s, EditorCursorSync>,
     #[cfg(feature = "hot-reload")]
     hot_reload: Local<'s, HotReloadPipeline>,
     commands: Commands<'w, 's>,
@@ -130,11 +123,8 @@ pub fn tick(mut context: TickContext) {
     if context.returning_to_title.is_some() {
         return;
     }
-    // Legacy Studio sync is a view-only cursor follower. The native authoring
-    // Preview also owns its source position, but must accept direct input.
-    let studio_sync = context.editor_sync.is_some() && context.authoring_preview.is_none();
     #[cfg(feature = "hot-reload")]
-    let mut state_changed = reload_scripts_if_changed(&mut context, delta_seconds as f32);
+    let mut state_changed = reload_scripts_if_changed(&mut context);
     #[cfg(not(feature = "hot-reload"))]
     let mut state_changed = false;
     if context.loading.blocked {
@@ -155,15 +145,13 @@ pub fn tick(mut context: TickContext) {
         }
         return;
     }
-    if !studio_sync {
-        update_toggle_shortcuts(
-            &context.actions,
-            &mut context.toggles,
-            &mut context.auto_timer,
-        );
-    }
+    update_toggle_shortcuts(
+        &context.actions,
+        &mut context.toggles,
+        &mut context.auto_timer,
+    );
     let presentation_was_blocked = context.state.presentation_blocked();
-    if !studio_sync && context.actions.skip_video {
+    if context.actions.skip_video {
         let before = context.state.videos.len();
         context
             .state
@@ -171,13 +159,12 @@ pub fn tick(mut context: TickContext) {
             .retain(|_, video| !video.spec.skippable || video.spec.looped);
         state_changed |= before != context.state.videos.len();
     }
-    let presentation_advance = !studio_sync
-        && advance_requested(
-            &context.actions,
-            &context.buttons,
-            &context.windows,
-            context.toggles.hide,
-        );
+    let presentation_advance = advance_requested(
+        &context.actions,
+        &context.buttons,
+        &context.windows,
+        context.toggles.hide,
+    );
     let typewriter_speed = context
         .state
         .active_typewriter_speed
@@ -194,10 +181,8 @@ pub fn tick(mut context: TickContext) {
         delta_seconds as f32,
         presentation_advance,
     );
-    if presentation_was_blocked
-        || (!studio_sync && crate::runtime::script_driver::needs_resume(&context.state))
-    {
-        if !studio_sync && !context.state.presentation_blocked() {
+    if presentation_was_blocked || crate::runtime::script_driver::needs_resume(&context.state) {
+        if !context.state.presentation_blocked() {
             let progress = step_once(
                 context.state.bypass_change_detection(),
                 &mut context.checkpoint,
@@ -237,18 +222,6 @@ pub fn tick(mut context: TickContext) {
         typewriter_speed,
         &mut context.typewriter_clock,
     );
-    if studio_sync {
-        if context.toggles.auto {
-            context.toggles.auto = false;
-        }
-        if context.toggles.skip {
-            context.toggles.skip = false;
-        }
-        if state_changed {
-            context.state.set_changed();
-        }
-        return;
-    }
     // One frame may contain both a click and an expired auto/notend timer.
     // Consume one yield only; never apply the same input to the next line.
     let progress = if presentation_advance {

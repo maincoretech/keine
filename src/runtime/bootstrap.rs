@@ -24,8 +24,7 @@ use keine_core::{Action, DESIGN_HEIGHT, DESIGN_WIDTH, Program, State};
 #[cfg(feature = "hot-reload")]
 use keine_loader::ScriptWatcher;
 use keine_loader::{
-    ContentProject, DiagnosticLevel, LoaderRegistry, SourceMount, load_project_with,
-    load_scenes_with, load_startup_scenes_with,
+    ContentProject, DiagnosticLevel, LoaderRegistry, load_scenes_with, load_startup_scenes_with,
 };
 
 use crate::render::blur::{BlurCamera, BlurPlugin, DialogCamera, SceneBlurCamera, UiBlurCamera};
@@ -44,21 +43,18 @@ use crate::runtime::cli::{
     packaged_benchmark_command, parse as parse_cli, resolve_project_path,
 };
 use crate::runtime::resources::{
-    ContentProjectResource, DevelopmentSession, EditorSyncSession, GameConfigResource, GameState,
-    LocalAssetCache, LocalAssetManifest, LocalSceneAssets, PersistenceDisabled, PersistenceRoot,
-    ProjectRoot, ScriptLanguages, StoreCodec,
+    ContentProjectResource, DevelopmentSession, GameConfigResource, GameState, LocalAssetCache,
+    LocalAssetManifest, LocalSceneAssets, PersistenceDisabled, PersistenceRoot, ProjectRoot,
+    ScriptLanguages, StoreCodec,
 };
 #[cfg(feature = "hot-reload")]
 use crate::runtime::resources::{HotReloadSession, ScriptWatcherResource};
 #[cfg(test)]
 use crate::ui::performance::{BenchmarkCameras, BenchmarkTarget};
 
-pub(crate) const MAX_PROJECT_CONFIG_BYTES: usize = keine_loader::MAX_PROJECT_CONFIG_BYTES;
-
 #[derive(Default)]
 struct LaunchOptions {
     development: bool,
-    editor_sync: bool,
     benchmark: Option<BenchmarkOptions>,
     startup_capture: Option<crate::ui::performance::StartupCapture>,
     hidden_window: bool,
@@ -67,7 +63,6 @@ struct LaunchOptions {
 
 #[derive(SystemParam)]
 struct BootstrapMode<'w> {
-    editor_sync: Option<Res<'w, EditorSyncSession>>,
     authoring_preview: Option<Res<'w, super::preview::AuthoringPreviewSession>>,
     benchmark: Option<Res<'w, crate::ui::performance::RuntimeCaptureConfig>>,
     #[cfg(feature = "hot-reload")]
@@ -239,20 +234,13 @@ fn execute_command(
             }
         }
         CliCommand::Validate { project } => (project, ProjectAction::Check),
-        CliCommand::Run {
-            project,
-            mode,
-            editor_sync,
-        } => (project, ProjectAction::Run { mode, editor_sync }),
+        CliCommand::Run { project, mode } => (project, ProjectAction::Run(mode)),
     };
     let project_path = resolve_project_path(project_path);
-    if let ProjectAction::Run { mode, editor_sync } = &action
+    if let ProjectAction::Run(mode) = &action
         && let Some(options) = mode.startup_benchmark()
         && std::env::var_os(STARTUP_BENCHMARK_CHILD_ENV).is_none()
     {
-        if *editor_sync {
-            anyhow::bail!("startup benchmark cannot run in editor-sync mode");
-        }
         run_startup_suite(&project_path, options.runs)?;
         return Ok(());
     }
@@ -264,11 +252,11 @@ fn execute_command(
     } = open_project(&project_path, &loader)?;
     let project_opened = Instant::now();
     let languages = loader
-        .languages(&config.adapter.script)
+        .languages_for_project(&content, &config.adapter.script)
         .context("failed to select script adapter")?;
-    let (mode, editor_sync) = match action {
+    let mode = match action {
         ProjectAction::Check => return check_project(&config, &content, &languages),
-        ProjectAction::Run { mode, editor_sync } => (mode, editor_sync),
+        ProjectAction::Run(mode) => mode,
     };
     let store = loader
         .store(&config.adapter.store)
@@ -296,7 +284,6 @@ fn execute_command(
         store,
         LaunchOptions {
             development: mode.development(),
-            editor_sync,
             benchmark: mode.benchmark().cloned(),
             startup_capture: startup_capture.clone(),
             hidden_window: startup_capture.is_some()
@@ -313,10 +300,7 @@ fn execute_command(
 
 enum ProjectAction {
     Check,
-    Run {
-        mode: InteractiveMode,
-        editor_sync: bool,
-    },
+    Run(InteractiveMode),
 }
 
 struct SingleInstanceGuard {
@@ -385,7 +369,7 @@ pub(crate) fn build_project_app(project: OpenedProject, loader: LoaderRegistry) 
         packaged,
     } = project;
     let languages = loader
-        .languages(&config.adapter.script)
+        .languages_for_project(&content, &config.adapter.script)
         .context("failed to select script adapter")?;
     let store = loader
         .store(&config.adapter.store)
@@ -413,7 +397,8 @@ pub(super) fn build_android_benchmark_app(
 ) -> Result<App> {
     let opened = Instant::now();
     let loader = LoaderRegistry::default();
-    let languages = loader.languages(&project.config.adapter.script)?;
+    let languages =
+        loader.languages_for_project(&project.content, &project.config.adapter.script)?;
     let store = loader.store(&project.config.adapter.store)?;
     let capture = mode
         .startup_benchmark()
@@ -451,11 +436,9 @@ pub(crate) fn build_authoring_preview_app(
         mut content,
         packaged: _,
     } = open_project(project_path, loader)?;
-    let mut overlay = SourceMount::project("authoring-preview", overlay_root.to_owned());
-    overlay.asset = None;
-    content.sources.push(overlay);
+    content.set_script_snapshots(overlay_root)?;
     let languages = loader
-        .languages(&config.adapter.script)
+        .languages_for_project(&content, &config.adapter.script)
         .context("failed to select script adapter")?;
     let store = loader
         .store(&config.adapter.store)
@@ -471,7 +454,6 @@ pub(crate) fn build_authoring_preview_app(
         languages,
         store,
         LaunchOptions {
-            editor_sync: true,
             hidden_window: false,
             authoring_preview: Some(preview),
             ..default()
@@ -502,8 +484,7 @@ fn build_opened_app(
     );
     let mut initial_resolution = WindowResolution::new(DESIGN_WIDTH as u32, DESIGN_HEIGHT as u32);
     // Keep the native runtime on the engine's 1920x1080 design grid even on
-    // Retina/HiDPI monitors. Studio sync is a normal independent window; no
-    // host overlay or focus interception is involved.
+    // Retina/HiDPI monitors.
     initial_resolution.set_scale_factor_override(Some(1.0));
     let authoring_preview = options.authoring_preview.is_some();
     let remember_window = !cfg!(target_os = "android")
@@ -582,9 +563,6 @@ fn build_opened_app(
         .insert_resource(GameConfigResource(config))
         .add_systems(PreStartup, bootstrap_project);
     app.add_systems(PostStartup, set_primary_window_icon);
-    if options.editor_sync {
-        app.init_resource::<EditorSyncSession>();
-    }
     if let Some(preview) = options.authoring_preview {
         app.add_plugins(super::preview::AuthoringPreviewPlugin::new(preview));
     }
@@ -891,45 +869,16 @@ pub(crate) struct OpenedProject {
 }
 
 pub(crate) fn open_project(project_path: &Path, loader: &LoaderRegistry) -> Result<OpenedProject> {
-    if let Some(project) = loader.open_project(project_path)? {
-        return Ok(OpenedProject {
-            root: project.root,
-            config: project.config,
-            content: project.content,
-            packaged: project.format == "hakutaku",
-        });
+    let mut project = loader.open_project_or_directory(project_path)?;
+    if project.format == "directory" {
+        project.content.prepare_eiyashou(&mut project.config)?;
     }
-
-    ensure_project_directory(project_path)?;
-    let config_path = project_path.join("config.yaml");
-    let bytes = crate::storage::read_limited(&config_path, MAX_PROJECT_CONFIG_BYTES)
-        .with_context(|| format!("failed to read {}", config_path.display()))?;
-    let yaml = std::str::from_utf8(&bytes)
-        .with_context(|| format!("project config is not UTF-8: {}", config_path.display()))?;
-    let mut config = GameConfig::from_yaml(yaml)
-        .with_context(|| format!("invalid project config {}", config_path.display()))?;
-    let mut content = load_project_with(project_path, &config.adapter.asset, loader)?;
-    content.prepare_eiyashou(&mut config)?;
     Ok(OpenedProject {
-        root: content.root.clone(),
-        config,
-        content,
-        packaged: false,
+        root: project.root,
+        config: project.config,
+        content: project.content,
+        packaged: project.format == "hakutaku",
     })
-}
-
-fn ensure_project_directory(project_path: &Path) -> Result<()> {
-    if !project_path.is_dir() {
-        anyhow::bail!(
-            "project directory does not exist: {}",
-            project_path.display()
-        );
-    }
-    let config_path = project_path.join("config.yaml");
-    if !config_path.is_file() {
-        anyhow::bail!("project config does not exist: {}", config_path.display());
-    }
-    Ok(())
 }
 
 fn bootstrap_project(
@@ -961,13 +910,11 @@ fn bootstrap_project(
         }
         Err(error) => log::error!("failed to load project variable defaults: {error:#}"),
     }
-    if mode.editor_sync.is_none() || mode.authoring_preview.is_some() {
-        state
-            .global_vars
-            .extend(crate::storage::profile::load(&persistence_root));
-        crate::storage::gallery::load(&mut state, &persistence_root);
-        state.read_dialogues = crate::storage::read_history::load(&persistence_root);
-    }
+    state
+        .global_vars
+        .extend(crate::storage::profile::load(&persistence_root));
+    crate::storage::gallery::load(&mut state, &persistence_root);
+    state.read_dialogues = crate::storage::read_history::load(&persistence_root);
     let read_history_count = state.read_dialogues.len();
     let mut scene_count = 0;
     let mut action_count = 0;
@@ -1036,13 +983,9 @@ fn bootstrap_project(
         log::error!(target: "keine::performance", "invalid benchmark source map: {error:#}");
         commands.insert_resource(crate::ui::performance::InvalidCaptureTarget);
     }
-    if mode.editor_sync.is_some() {
-        // An editor is already the outer shell. Enter its current selected block directly
-        // so the native overlay never flashes keine's title screen first.
+    if mode.authoring_preview.is_some() {
         state.ended = false;
-        if !crate::runtime::tick::sync_editor_cursor(&content, &mut state, &manifest) {
-            crate::runtime::script_driver::resume_for_tooling(&mut state);
-        }
+        crate::runtime::script_driver::resume_for_tooling(&mut state);
     } else if mode.benchmark.is_some() {
         // Runtime captures start on the actual stage, not the comparatively
         // cheap title screen, and never require synthetic keyboard input.
@@ -1285,7 +1228,6 @@ mod tests {
             app.world().resource::<PersistenceRoot>().0,
             overlay.join("preview-data")
         );
-        assert!(app.world().contains_resource::<EditorSyncSession>());
         assert!(
             app.world()
                 .contains_resource::<super::super::preview::AuthoringPreviewSession>()
@@ -1330,11 +1272,13 @@ mod tests {
         let path = unique_temp_path("oversized-config");
         std::fs::create_dir_all(&path).unwrap();
         let config = std::fs::File::create(path.join("config.yaml")).unwrap();
-        config.set_len(MAX_PROJECT_CONFIG_BYTES as u64 + 1).unwrap();
+        config
+            .set_len(keine_loader::MAX_PROJECT_CONFIG_BYTES as u64 + 1)
+            .unwrap();
 
         let error = open_project(&path, &LoaderRegistry::default()).unwrap_err();
 
-        assert!(format!("{error:#}").contains("exceeding the 262144-byte limit"));
+        assert!(format!("{error:#}").contains("exceeds the 262144-byte per-file limit"));
         std::fs::remove_dir_all(&path).unwrap();
     }
 
@@ -1354,13 +1298,11 @@ mod tests {
         let CliCommand::Run {
             project,
             mode: InteractiveMode::Development,
-            editor_sync,
-        } = parse_cli(&args(&["dev", "editor-project", "--sync"])).unwrap()
+        } = parse_cli(&args(&["dev", "editor-project"])).unwrap()
         else {
             panic!("expected development command");
         };
         assert_eq!(project, Path::new("editor-project"));
-        assert!(editor_sync);
     }
 
     #[test]
@@ -1642,7 +1584,7 @@ mod tests {
         assert!(parse_cli(&args(&["configure", "project"])).is_err());
         assert!(parse_cli(&args(&["remap-assets", "project", "wav=opus"])).is_err());
         assert!(parse_cli(&args(&["validate", "project", "ignored"])).is_err());
-        assert!(parse_cli(&args(&["dev", "project", "--sync", "--sync"])).is_err());
+        assert!(parse_cli(&args(&["dev", "project", "--sync"])).is_err());
         assert!(parse_cli(&args(&["perf", "project", "--startup", "--seconds", "5"])).is_err());
         assert!(parse_cli(&args(&["perf", "project", "--runs", "2"])).is_err());
     }

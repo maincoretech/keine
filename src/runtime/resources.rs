@@ -65,29 +65,13 @@ pub struct StoreCodec(pub Arc<dyn StoreAdapter>);
 #[derive(Resource)]
 pub struct ScriptWatcherResource(pub Mutex<ScriptWatcher>);
 
-/// Marks an editor-driven runtime that follows the selected source position
-/// instead of entering Kēne's title screen. Studio sync remains read-only;
-/// native authoring Preview may write only to its isolated preview data root.
-#[derive(Resource, Default)]
-pub struct EditorSyncSession;
-
-/// One policy for runtime UI and storage writes. An editor-controlled session
-/// is writable only when it is the isolated native authoring Preview.
-pub(crate) fn writable_runtime_session(
-    editor_sync: bool,
-    authoring_preview: bool,
-    persistence_disabled: bool,
-) -> bool {
-    !persistence_disabled && (!editor_sync || authoring_preview)
-}
-
 /// Enables source and asset watching for interactive development sessions.
 /// Shipping runtimes and deterministic benchmarks deliberately omit it.
 #[cfg(feature = "hot-reload")]
 #[derive(Resource, Default)]
 pub struct HotReloadSession;
 
-/// Enables diagnostics intended for the `keine dev` and Studio sync UIs.
+/// Enables diagnostics for `keine dev`.
 #[derive(Resource, Default)]
 pub struct DevelopmentSession;
 

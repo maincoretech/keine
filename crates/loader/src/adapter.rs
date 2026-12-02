@@ -1,36 +1,33 @@
 //! Adapter categories consumed by the content loader and storage layer.
 
 mod asset;
-pub use asset::open_hakutaku_archive;
 mod camera;
-mod editor;
+mod project;
 mod script;
 mod store;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
-use keine_core::config::GameConfig;
-
-use crate::loader::SourceMount;
-use crate::{ContentProject, ScriptLanguageRegistry};
+use crate::SourceMount;
 
 pub use asset::FormatAdapter;
-pub use editor::{
-    LetsGalProjectAdapter, ProjectDebugCursor, ProjectInitialState, StructuredSceneLoader,
+pub use project::{
+    AdaptedProject, LetsGalProjectAdapter, ProjectAdapter, ProjectDebugCursor, ProjectInitialState,
+    StructuredSceneLoader, open_hakutaku_archive,
 };
-pub(crate) use script::eiyashou_semantic_diagnostics;
 pub use script::{
-    NativeDocument, NativeLanguage, NativeSceneSyntax, NativeToken, NativeTokenKind,
-    SourceLineIndex, WebGalLanguage, format_native_source, is_native_dotted_command,
-    is_native_structured_command, native_child_command_argument_names,
+    NativeDocument, NativeLanguage, NativeSceneSyntax, NativeToken, NativeTokenKind, ParsedScene,
+    ScriptLanguage, ScriptLanguageRegistry, SourceLineIndex, WebGalLanguage, format_native_source,
+    is_native_dotted_command, is_native_structured_command, native_child_command_argument_names,
     native_command_argument_names, native_expanded_fields, native_stage_property_names,
     native_text_argument_names, native_text_voice_allowed, native_tokens, parse_native_document,
     parse_native_scenes, parse_webgal, parse_webgal_report,
 };
+pub(crate) use script::{collect_action_reads, eiyashou_semantic_diagnostics};
 pub use store::{KeineStore, SavedState, StoreAdapter, StoreMetadata, StoreStatus};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -64,26 +61,6 @@ impl AdapterDescriptor {
     }
 }
 
-/// A complete project opened by any package or editor adapter.
-#[derive(Clone)]
-pub struct AdaptedProject {
-    pub format: &'static str,
-    pub root: PathBuf,
-    pub config: GameConfig,
-    pub content: ContentProject,
-}
-
-/// Detects and opens a complete source project.
-///
-/// Implementations are read-only format translators. They may inspect source
-/// files and return normalized mounts/configuration, but must not start
-/// watchers, launch processes, or interact with a renderer.
-pub trait ProjectAdapter: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn detect(&self, project_root: &Path) -> Result<bool>;
-    fn open(&self, project_root: &Path) -> Result<AdaptedProject>;
-}
-
 /// Registry consumed by project loading, scene parsing and hot reload.
 pub struct LoaderRegistry {
     assets: HashMap<String, Arc<dyn FormatAdapter>>,
@@ -97,11 +74,9 @@ impl Default for LoaderRegistry {
         let mut registry = Self::empty();
         registry.register_asset(asset::FsFormat);
         registry.register_asset(asset::AutoFormat);
-        for language in script::builtin() {
-            registry.languages.register_shared(language);
-        }
-        registry.register_project(editor::LetsGalProjectAdapter);
-        registry.register_project(asset::HakutakuProjectAdapter);
+        registry.languages = ScriptLanguageRegistry::default();
+        registry.register_project(project::LetsGalProjectAdapter);
+        registry.register_project(project::HakutakuProjectAdapter);
         registry.register_store(store::KeineStore);
         registry
     }
@@ -136,7 +111,7 @@ impl LoaderRegistry {
 
     /// Opens a native editor project when one of the registered project
     /// adapters recognizes it. A plain keine project deliberately returns
-    /// `None` and continues through `config.yaml` loading in the runtime.
+    /// `None`. Use [`Self::open_project_or_directory`] to include directory projects.
     pub fn open_project(&self, root: &Path) -> Result<Option<AdaptedProject>> {
         for adapter in &self.projects {
             if adapter.detect(root)? {
@@ -153,10 +128,31 @@ impl LoaderRegistry {
         Ok(None)
     }
 
+    /// Opens an adapted project or reads a directory's config and mounts its
+    /// sources. Directory manifests can then be prepared for script execution.
+    pub fn open_project_or_directory(&self, root: &Path) -> Result<AdaptedProject> {
+        match self.open_project(root)? {
+            Some(project) => Ok(project),
+            None => project::open_directory(root, self),
+        }
+    }
+
     pub fn languages(&self, name: &str) -> Result<ScriptLanguageRegistry> {
         self.languages
             .select(name)
             .with_context(|| format!("unknown script adapter {name:?}"))
+    }
+
+    /// Selects the text parser only for projects backed by script mounts.
+    pub fn languages_for_project(
+        &self,
+        content: &crate::ContentProject,
+        name: &str,
+    ) -> Result<ScriptLanguageRegistry> {
+        if content.scene_loader().is_some() {
+            return Ok(ScriptLanguageRegistry::new());
+        }
+        self.languages(name)
     }
 
     pub fn register_store(&mut self, store: impl StoreAdapter + 'static) {
@@ -228,7 +224,9 @@ impl LoaderRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LoadedScene, ParseReport, ScriptLanguage, SourceMount};
+    use crate::{ContentProject, LoadedScene, ParseReport};
+    use keine_core::config::GameConfig;
+    use std::path::PathBuf;
 
     struct CustomFormat;
 

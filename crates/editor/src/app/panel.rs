@@ -841,7 +841,6 @@ impl BasePanel for WorkbenchPanel {
         let documents = cx.global_mut::<EditorDocuments>();
         if let PanelContent::Document { root, relative, .. } = &self.content {
             documents.unregister_panel(root, relative, panel);
-            documents.clear_document_node(root);
         } else if let Some(root) = self.content.tool_root() {
             documents.unregister_tool_panel(root, self.content.panel_name(), panel);
         }

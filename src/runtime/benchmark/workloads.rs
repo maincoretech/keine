@@ -453,7 +453,9 @@ mod tests {
         let loader = LoaderRegistry::default();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-benchmark");
         let project = open_project(&root, &loader).unwrap();
-        let languages = loader.languages(&project.config.adapter.script).unwrap();
+        let languages = loader
+            .languages_for_project(&project.content, &project.config.adapter.script)
+            .unwrap();
         let report = validate_project(&project.config, &project.content, &languages).unwrap();
         assert_eq!(
             (report.errors, report.warnings),

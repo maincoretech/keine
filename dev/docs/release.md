@@ -79,7 +79,7 @@ Linux 包中的 `python3 install-desktop.py --install` 可注册应用菜单与�
 
 ```text
 validate <project>          配置、脚本、引用校验
-dev <project> [--sync]      开发运行；sync 跟随 LetsGal 工程
+dev <project>               开发运行，支持源文件热重载
 migrate <source> <target>
                            将源工程转换到新目录，保留原工程
 bundle <project> --output <dir> [--benchmark]
@@ -382,19 +382,19 @@ export GIT_SSL_CAINFO="$CURL_CA_BUNDLE"
   宿主运行库保持安全更新；未来 24.04 runner 退役时，优先用受维护的 24.04 容器保留基线。
   提高最低系统要求需单独说明，并重新验收最终包。
 
-### Hakutaku 0.2.3 / v2
+### Hakutaku 0.2.4 / v2
 
 资源包仅接受 Hakutaku v2。v1 没有兼容读取、旧密文复用或自动迁移；旧项目从原始
 资源重新打包到全新输出目录，保留原 publisher identity，并同时分发新 Engine 与
 新资源包。`KEINE_HAKUTAKU_RELEASE_FLOOR` 可设为上次发行序号加一；已有 v2
 目录有变化时继续递增；无变化时可保留原序号，较低下限不会使其回退。该变量只影响资源发布，不改变 Save/IR。
 
-wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/fd231fb2bf6e7eb4c7f7c30a3dd98c17b6d50827/docs/FORMAT.md)
-和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/fd231fb2bf6e7eb4c7f7c30a3dd98c17b6d50827/docs/PERFORMANCE.md)。
+wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/16f79589aaf1ac96bf895171572fdc601f7f8cee/docs/FORMAT.md)
+和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/16f79589aaf1ac96bf895171572fdc601f7f8cee/docs/PERFORMANCE.md)。
 Kēne 保留编译 Program、资源 allowlist、挂载根目录和 identity 注入的职责，不复制包格式规范。
 
-Core/Pack 固定为 `=0.2.3`，Git revision 为
-`fd231fb2bf6e7eb4c7f7c30a3dd98c17b6d50827`，Cargo.lock 同步固定来源；
+Core/Pack 固定为 `=0.2.4`，Git revision 为
+`16f79589aaf1ac96bf895171572fdc601f7f8cee`，Cargo.lock 同步固定来源；
 检出项目即可构建，无需相邻的 Hakutaku 工作区。
 
 ### 离线保护的停止标准

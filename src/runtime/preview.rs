@@ -114,30 +114,24 @@ pub(crate) fn reload_source(world: &mut World, revision: u64) -> Result<bool> {
 }
 
 pub(crate) fn seek_source(world: &mut World, path: &Path, line: usize, column: usize) -> bool {
-    let Some(content) = world
-        .get_resource::<ContentProjectResource>()
-        .map(|content| content.0.clone())
-    else {
-        return false;
-    };
-    let Some(manifest) = world
-        .get_resource::<LocalAssetManifest>()
-        .map(|manifest| manifest.0.clone())
-    else {
-        return false;
-    };
-    let Some(mut state) = world.get_resource_mut::<GameState>() else {
+    let mut resources = SystemState::<(
+        Res<ContentProjectResource>,
+        Res<LocalAssetManifest>,
+        ResMut<GameState>,
+    )>::new(world);
+    let Ok((content, manifest, mut state)) = resources.get_mut(world) else {
         return false;
     };
     let accepted = super::tick::sync_editor_source_position(
         &content,
-        &mut state,
-        &LocalAssetManifest(manifest),
+        state.bypass_change_detection(),
+        &manifest,
         path,
         line,
         column,
     );
     if accepted {
+        state.set_changed();
         keep_loading_frames_alive(world);
     }
     accepted
@@ -168,11 +162,9 @@ fn state_location_at(
         .get(scene_name)?;
     let index = index.min(scene.action_spans.len().checked_sub(1)?);
     let span = scene.action_spans.get(index)?;
-    let path = if scene.source_path.starts_with("scripts") {
-        scene.source_path.clone()
-    } else {
-        Path::new("scripts").join(&scene.source_path)
-    };
+    // Mounted scripts use paths relative to scripts/. Structured projects
+    // provide absolute source paths, which Path::join preserves.
+    let path = Path::new("scripts").join(&scene.source_path);
     Some((path, span.line, span.column))
 }
 
@@ -251,6 +243,61 @@ mod tests {
             Value::Bool(true)
         );
         assert!(set_variable(&mut world, "missing", false, "", "1").is_err());
+    }
+
+    #[test]
+    fn seek_maps_complete_script_paths_and_only_marks_successful_changes() {
+        use keine_core::{Action, Program, config::AssetSourceConfig};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native-smoke");
+        let content = keine_loader::load_project(&root, &[AssetSourceConfig::default()]).unwrap();
+        let paths = [
+            ("a", "main.shou"),
+            ("b", "chapter/main.shou"),
+            ("c", "scripts/main.shou"),
+        ];
+        let mut world = World::new();
+        let mut state = State::new();
+        state.install_program(Program::from_scenes(paths.map(|(name, _)| {
+            (
+                name.into(),
+                vec![Action::Say {
+                    speaker: String::new(),
+                    text: name.into(),
+                    options: Default::default(),
+                }],
+            )
+        })));
+        world.insert_resource(GameState(state));
+        world.insert_resource(ContentProjectResource(content));
+        world.insert_resource(LocalAssetManifest(
+            paths
+                .into_iter()
+                .map(|(name, file)| {
+                    (
+                        name.into(),
+                        LocalSceneAssets {
+                            source_path: file.into(),
+                            action_spans: vec![SourceSpan { line: 2, column: 1 }],
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+        ));
+        for (scene, file) in paths {
+            let file = Path::new("scripts").join(file);
+            assert!(seek_source(&mut world, &file, 2, 1));
+            assert_eq!(world.resource::<GameState>().current_scene, scene);
+            assert_eq!(source_location(&world).unwrap().0, file);
+        }
+        world.clear_trackers();
+        assert!(!seek_source(
+            &mut world,
+            Path::new("scripts/absent/main.shou"),
+            2,
+            1
+        ));
+        assert!(!world.get_resource_ref::<GameState>().unwrap().is_changed());
     }
 
     #[test]
