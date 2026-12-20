@@ -389,12 +389,12 @@ export GIT_SSL_CAINFO="$CURL_CA_BUNDLE"
 新资源包。`KEINE_HAKUTAKU_RELEASE_FLOOR` 可设为上次发行序号加一；已有 v2
 目录有变化时继续递增；无变化时可保留原序号，较低下限不会使其回退。该变量只影响资源发布，不改变 Save/IR。
 
-wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/16f79589aaf1ac96bf895171572fdc601f7f8cee/docs/FORMAT.md)
-和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/16f79589aaf1ac96bf895171572fdc601f7f8cee/docs/PERFORMANCE.md)。
+wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/c62dc9cc3321549cc69e5476c78bb0ae1c6839ad/docs/FORMAT.md)
+和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/c62dc9cc3321549cc69e5476c78bb0ae1c6839ad/docs/PERFORMANCE.md)。
 Kēne 保留编译 Program、资源 allowlist、挂载根目录和 identity 注入的职责，不复制包格式规范。
 
 Core/Pack 固定为 `=0.2.4`，Git revision 为
-`16f79589aaf1ac96bf895171572fdc601f7f8cee`，Cargo.lock 同步固定来源；
+`c62dc9cc3321549cc69e5476c78bb0ae1c6839ad`，Cargo.lock 同步固定来源；
 检出项目即可构建，无需相邻的 Hakutaku 工作区。
 
 ### 离线保护的停止标准

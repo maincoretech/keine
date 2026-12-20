@@ -255,7 +255,7 @@ release/
 
 编译 Program envelope v1 / IR schema v7 保存 typed 内容；发行资源由 allowlist 重建。
 包中不包含 `.shou`、WebGAL 脚本、LetsGal 作者工程或 publisher identity。
-Hakutaku 的字节布局以[锁定依赖的格式规范](https://github.com/maincoretech/hakutaku/blob/16f79589aaf1ac96bf895171572fdc601f7f8cee/docs/FORMAT.md)为准；Kēne 不维护第二套 wire spec。
+Hakutaku 的字节布局以[锁定依赖的格式规范](https://github.com/maincoretech/hakutaku/blob/c62dc9cc3321549cc69e5476c78bb0ae1c6839ad/docs/FORMAT.md)为准；Kēne 不维护第二套 wire spec。
 每个文件直接引用物理块；快照更新复用旧块并原子切换。随机读取不先解密整包到磁盘。
 签名和 AEAD 保证身份与完整性；离线内嵌密钥不承诺抵抗能调试客户端的攻击者。
 Loader 将 publisher 的随机密钥拆分转换成每次 bundle 变化的逐字重建代码，
