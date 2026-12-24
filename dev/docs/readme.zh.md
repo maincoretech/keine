@@ -19,7 +19,7 @@ Kēne 是一款视觉小说引擎，附带原生桌面编辑器。使用 Eiyasho
 
 ## 构建与运行
 
-先安装[开发环境](testing.md#开发环境)中列出的原生依赖。仓库固定使用 Rust 1.100.0，引擎使用 Bevy 0.20.0。
+先安装[开发环境](testing.md#开发环境)中列出的原生依赖。仓库固定使用 Rust 1.101.0，引擎使用 Bevy 0.20.0。
 
 ```sh
 cargo build --locked -p keine --bin keine --features video-native,video-ffmpeg

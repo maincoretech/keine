@@ -863,66 +863,6 @@ fn auto_hide_targets(idle: f32, toggles: &ToggleStates) -> (f32, f32, f32) {
     )
 }
 
-#[cfg(test)]
-mod auto_hide_tests {
-    use super::*;
-
-    #[test]
-    fn lifecycle_sleeps_until_the_next_visual_deadline() {
-        let timing = AutoHideTiming::default();
-        let toggles = ToggleStates::default();
-
-        let (animating, wait) = timing.lifecycle(0.5, &toggles);
-
-        assert!(!animating);
-        assert_eq!(wait, Duration::from_secs_f32(0.5));
-    }
-
-    #[test]
-    fn unlocked_bar_wakes_at_its_deadline_without_polling() {
-        let timing = AutoHideTiming {
-            last_move: 0.0,
-            hide_btn_alpha: 0.0,
-            ..default()
-        };
-        let toggles = ToggleStates {
-            lock: false,
-            ..default()
-        };
-
-        let (animating, wait) = timing.lifecycle(1.5, &toggles);
-        assert!(!animating);
-        assert_eq!(wait, Duration::from_secs(1));
-
-        let (animating, _) = timing.lifecycle(2.5, &toggles);
-        assert!(animating);
-    }
-
-    #[test]
-    fn settled_auto_hide_alpha_stays_bitwise_stable() {
-        assert_eq!(approach_alpha(1.0, 1.0, 0.25), 1.0);
-        assert_eq!(approach_alpha(0.0005, 0.0, 0.25), 0.0);
-    }
-
-    #[test]
-    fn quick_save_metadata_is_enough_to_enable_continue() {
-        let preview = QuickSaveSnapshot::from(StoreMetadata {
-            saved_at_unix: 1,
-            program_fingerprint: 42,
-            scene: "main".into(),
-            cursor: 7,
-            speaker: "A".into(),
-            text: "hello".into(),
-        });
-
-        assert!(preview.playable);
-        assert_eq!(preview.program_fingerprint, 42);
-        assert_eq!(preview.speaker, "A");
-        assert_eq!(preview.dialogue, "hello");
-        assert!(preview.background.is_none());
-    }
-}
-
 /// Marker for the hide-button text that stays visible during hide mode.
 #[derive(Component)]
 pub(crate) struct HideButtonText;
@@ -1020,5 +960,65 @@ pub fn update_lock_icon(toggles: Res<ToggleStates>, mut q: Query<&mut Text, With
     let s = ch.to_string();
     for mut text in q.iter_mut() {
         **text = s.clone();
+    }
+}
+
+#[cfg(test)]
+mod auto_hide_tests {
+    use super::*;
+
+    #[test]
+    fn lifecycle_sleeps_until_the_next_visual_deadline() {
+        let timing = AutoHideTiming::default();
+        let toggles = ToggleStates::default();
+
+        let (animating, wait) = timing.lifecycle(0.5, &toggles);
+
+        assert!(!animating);
+        assert_eq!(wait, Duration::from_secs_f32(0.5));
+    }
+
+    #[test]
+    fn unlocked_bar_wakes_at_its_deadline_without_polling() {
+        let timing = AutoHideTiming {
+            last_move: 0.0,
+            hide_btn_alpha: 0.0,
+            ..default()
+        };
+        let toggles = ToggleStates {
+            lock: false,
+            ..default()
+        };
+
+        let (animating, wait) = timing.lifecycle(1.5, &toggles);
+        assert!(!animating);
+        assert_eq!(wait, Duration::from_secs(1));
+
+        let (animating, _) = timing.lifecycle(2.5, &toggles);
+        assert!(animating);
+    }
+
+    #[test]
+    fn settled_auto_hide_alpha_stays_bitwise_stable() {
+        assert_eq!(approach_alpha(1.0, 1.0, 0.25), 1.0);
+        assert_eq!(approach_alpha(0.0005, 0.0, 0.25), 0.0);
+    }
+
+    #[test]
+    fn quick_save_metadata_is_enough_to_enable_continue() {
+        let preview = QuickSaveSnapshot::from(StoreMetadata {
+            saved_at_unix: 1,
+            program_fingerprint: 42,
+            scene: "main".into(),
+            cursor: 7,
+            speaker: "A".into(),
+            text: "hello".into(),
+        });
+
+        assert!(preview.playable);
+        assert_eq!(preview.program_fingerprint, 42);
+        assert_eq!(preview.speaker, "A");
+        assert_eq!(preview.dialogue, "hello");
+        assert!(preview.background.is_none());
     }
 }

@@ -330,7 +330,7 @@ identity 与内嵌 key 不记录、不提交、不缓存，也不传给无需它
 ### 依赖审计与升级
 
 工具链以 [`rust-toolchain.toml`](../../rust-toolchain.toml) 为准，当前六个 Kēne crate
-的 MSRV 为 Rust 1.100.0。依赖与 feature 以 Cargo manifest/lock 为准；不要把某次升级
+的 MSRV 为 Rust 1.101.0。依赖与 feature 以 Cargo manifest/lock 为准；不要把某次升级
 清单当作当前依赖规范。升级工具链时同步 CI；升级 Kēne 版本时同步根目录和 `tests/fuzz/` 的
 `Cargo.lock`，提交前分别运行 `cargo metadata --locked --format-version 1` 和
 `cargo metadata --locked --manifest-path tests/fuzz/Cargo.toml --format-version 1`。随后执行
@@ -382,19 +382,19 @@ export GIT_SSL_CAINFO="$CURL_CA_BUNDLE"
   宿主运行库保持安全更新；未来 24.04 runner 退役时，优先用受维护的 24.04 容器保留基线。
   提高最低系统要求需单独说明，并重新验收最终包。
 
-### Hakutaku 0.2.4 / v2
+### Hakutaku 0.2.5 / v2
 
 资源包仅接受 Hakutaku v2。v1 没有兼容读取、旧密文复用或自动迁移；旧项目从原始
 资源重新打包到全新输出目录，保留原 publisher identity，并同时分发新 Engine 与
 新资源包。`KEINE_HAKUTAKU_RELEASE_FLOOR` 可设为上次发行序号加一；已有 v2
 目录有变化时继续递增；无变化时可保留原序号，较低下限不会使其回退。该变量只影响资源发布，不改变 Save/IR。
 
-wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/c62dc9cc3321549cc69e5476c78bb0ae1c6839ad/docs/FORMAT.md)
-和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/c62dc9cc3321549cc69e5476c78bb0ae1c6839ad/docs/PERFORMANCE.md)。
+wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/32f28e741bd0154a5c96d2377b5cd801cb5118aa/docs/FORMAT.md)
+和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/32f28e741bd0154a5c96d2377b5cd801cb5118aa/docs/PERFORMANCE.md)。
 Kēne 保留编译 Program、资源 allowlist、挂载根目录和 identity 注入的职责，不复制包格式规范。
 
-Core/Pack 固定为 `=0.2.4`，Git revision 为
-`c62dc9cc3321549cc69e5476c78bb0ae1c6839ad`，Cargo.lock 同步固定来源；
+Core/Pack 固定为 `=0.2.5`，Git revision 为
+`32f28e741bd0154a5c96d2377b5cd801cb5118aa`，Cargo.lock 同步固定来源；
 检出项目即可构建，无需相邻的 Hakutaku 工作区。
 
 ### 离线保护的停止标准

@@ -4952,8 +4952,8 @@ dependencies = [
 
 [[package]]
 name = "hakutaku-core"
-version = "0.2.4"
-source = "git+https://github.com/maincoretech/hakutaku?rev=c62dc9cc3321549cc69e5476c78bb0ae1c6839ad#c62dc9cc3321549cc69e5476c78bb0ae1c6839ad"
+version = "0.2.5"
+source = "git+https://github.com/maincoretech/hakutaku?rev=32f28e741bd0154a5c96d2377b5cd801cb5118aa#32f28e741bd0154a5c96d2377b5cd801cb5118aa"
 dependencies = [
  "blake3",
  "ring",
@@ -4963,8 +4963,8 @@ dependencies = [
 
 [[package]]
 name = "hakutaku-pack"
-version = "0.2.4"
-source = "git+https://github.com/maincoretech/hakutaku?rev=c62dc9cc3321549cc69e5476c78bb0ae1c6839ad#c62dc9cc3321549cc69e5476c78bb0ae1c6839ad"
+version = "0.2.5"
+source = "git+https://github.com/maincoretech/hakutaku?rev=32f28e741bd0154a5c96d2377b5cd801cb5118aa#32f28e741bd0154a5c96d2377b5cd801cb5118aa"
 dependencies = [
  "blake3",
  "fastcdc",

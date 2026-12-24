@@ -5,7 +5,7 @@
 
 ## 开发环境
 
-- 使用根目录 `rust-toolchain.toml` 的 Rust 1.100.0、Cargo.lock 和本地 Bevy 补丁。
+- 使用根目录 `rust-toolchain.toml` 的 Rust 1.101.0、Cargo.lock 和本地 Bevy 补丁。
 - macOS 需要 Xcode Command Line Tools；`video-native` 使用系统 AVFoundation。
   `video-ffmpeg` 另需 FFmpeg 开发库和 pkg-config。`.cargo/config.toml` 的 `dev`/`perf` 同时启用两个视频 feature，macOS 优先 native；只测 native 时显式传 feature。
 - Linux 需要 ALSA、Fontconfig、udev、Wayland、XKB 开发库；FFmpeg feature 另需
@@ -481,7 +481,7 @@ cargo +1.97.1 bench --locked --offline -p keine-core --bench script-runtime -- '
 保留这一常见路径成本，不宣称普遍提速。纯文字没有测得退化。原始命令、日志、
 两侧 tokenizer、bench 和统计位于 `target/performance/quality-review/`。
 这是暖输入 CPU 扫描证据，不代表整个 Editor、完整对白编译、GPU/FPS 或其他平台。
-上述旧工具链命令须在对应的升级前源码/manifest 上重现，当前 MSRV 已为 1.100.0。
+上述旧工具链命令须在对应的升级前源码/manifest 上重现，当前 MSRV 为 1.101.0。
 
 ### 热重载与阻塞查询
 
@@ -514,6 +514,30 @@ checkpoint/加载帧期限、原生 Preview 重建不重复叠加变量，以及
 日志位于 `target/reload-review/`；本轮未做原生 GUI、发行包或跨平台实机验收。
 
 ### 脚本解析与 Core 理论吞吐
+
+#### Rust 1.101 与原生命令参数解析
+
+Apple M5 Pro（15 逻辑核、24 GiB）、macOS 27.3.1。三组均用仓库 release 配置
+（opt-level 3、LTO、单 codegen unit）和同一锁文件。每组运行三次并交替执行顺序，
+表中取各轮 Criterion 点估计的中位数。
+
+| 负载 | `3b3ddea` / Rust 1.100 | 同一源码 / Rust 1.101 | Rust 1.101 + 参数解析改动 |
+| --- | ---: | ---: | ---: |
+| Core 执行 100,000 条已装载动作 | 1.202 ms | 1.056 ms | — |
+| 解析 100,000 条对白 | 82.90 ms | 88.46 ms | 82.67 ms |
+| 解析 100,001 条表达式与对白 | 124.77 ms | 126.51 ms | 122.91 ms |
+| 解析 20,000 条含命名参数的背景指令 | 14.15 ms | 14.23 ms | 13.54 ms |
+
+单换工具链后，Core 执行耗时中位数降低 12.1%。同用 1.101 时，先截取参数值再复制
+token，并直接比较布尔值的借用文本，使背景指令解析耗时降低 4.9%，三轮方向一致。
+纯对白和表达式负载的轮间波动较大。这些测量覆盖脚本 CPU 路径。
+
+构建入口为 `cargo bench --locked --no-run -p keine-loader --bench program-load -p keine-core --bench script-runtime`。
+用独立 target 目录保存各版本产物，分别筛选 `native_parse` 和 `step_preinstalled`。
+背景指令使用重复的 `background(day, transition: fade(200ms), blocking: false)`，
+通过 `KEINE_NATIVE_SOURCE_DIR` 加入现有解析基准。逐轮命令、输入和结果保存在本机
+`target/rust-1.101/`。同一基线的 Core + Loader 冷编译中位数为 11.66 s 和 11.28 s，
+三轮方向不一致。
 
 复用 `program-load` / `script-runtime`，增加原生 EYS 文本与表达式负载。
 可通过 `KEINE_NATIVE_SOURCE_DIR` 指定只读、平铺 `.shou` 语料目录；Cargo bench
@@ -1251,7 +1275,7 @@ Kēne 的接入证据在 `target/performance/quality-review/v2-*`；库的原始
 新 wire-format fuzz、其他平台 GUI/游戏运行仍须各自验证。
 
 Kēne 发布端实测序列下限 42、无变化重打包 42、提高下限后 100；非法/零下限拒绝且
-原序列 100 包仍有效。v1 必须从源素材重建 v2；升级流程与客户端回退策略见[发布指南](release.md#hakutaku-024--v2)。
+原序列 100 包仍有效。v1 必须从源素材重建 v2；升级流程与客户端回退策略见[发布指南](release.md#hakutaku-025--v2)。
 
 离线密钥重建的回归入口为 `cargo test --locked -p keine-loader --test runtime_keys`：
 优化/LTO 编译后检查不同拆分还原相同密钥，并验证缺失/短材料拒绝和输入文件重建跟踪。

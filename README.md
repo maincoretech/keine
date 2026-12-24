@@ -20,7 +20,7 @@ To package your own game, see the [publishing guide](dev/docs/release.md).
 ## Build and run
 
 Install the native libraries listed in the [development guide](dev/docs/testing.md#开发环境).
-The repository pins Rust 1.100.0; the engine uses Bevy 0.20.0.
+The repository pins Rust 1.101.0; the engine uses Bevy 0.20.0.
 
 ```sh
 cargo build --locked -p keine --bin keine --features video-native,video-ffmpeg

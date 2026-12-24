@@ -3,6 +3,9 @@
 Source: the official [`bevy_render` 0.20.0 crate](https://crates.io/crates/bevy_render/0.20.0).
 Upstream MIT/Apache licenses and source files are retained.
 
+The render-command tuple macro uses lowercase bindings for values so it builds
+with Rust 1.101 Clippy under `-D warnings`.
+
 `RenderDisplayHandle` owns the native display connection. `RenderPlugin` passes
 it through automatic initialization and GPU recovery to `InstanceDescriptor.display`.
 Kēne inserts winit's owned display before `RenderPlugin`, in both the game and

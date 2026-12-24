@@ -228,32 +228,24 @@ pub enum RenderCommandResult {
 }
 
 macro_rules! render_command_tuple_impl {
-    ($(#[$meta:meta])* $(($name: ident, $view: ident, $entity: ident)),*) => {
+    ($(#[$meta:meta])* $(($name: ident, $view: ident, $entity: ident, $param: ident)),*) => {
         $(#[$meta])*
         impl<P: PhaseItem, $($name: RenderCommand<P>),*> RenderCommand<P> for ($($name,)*) {
             type Param = ($($name::Param,)*);
             type ViewQuery = ($($name::ViewQuery,)*);
             type ItemQuery = ($($name::ItemQuery,)*);
 
-            #[expect(
-                clippy::allow_attributes,
-                reason = "We are in a macro; as such, `non_snake_case` may not always lint."
-            )]
-            #[allow(
-                non_snake_case,
-                reason = "Parameter and variable names are provided by the macro invocation, not by us."
-            )]
             fn render<'w>(
                 _item: &P,
                 ($($view,)*): ROQueryItem<'w, '_, Self::ViewQuery>,
                 maybe_entities: Option<ROQueryItem<'w, '_, Self::ItemQuery>>,
-                ($($name,)*): SystemParamItem<'w, '_, Self::Param>,
+                ($($param,)*): SystemParamItem<'w, '_, Self::Param>,
                 _pass: &mut TrackedRenderPass<'w>,
             ) -> RenderCommandResult {
                 match maybe_entities {
                     None => {
                         $(
-                            match $name::render(_item, $view, None, $name, _pass) {
+                            match $name::render(_item, $view, None, $param, _pass) {
                                 RenderCommandResult::Skip => return RenderCommandResult::Skip,
                                 RenderCommandResult::Failure(reason) => return RenderCommandResult::Failure(reason),
                                 _ => {},
@@ -262,7 +254,7 @@ macro_rules! render_command_tuple_impl {
                     }
                     Some(($($entity,)*)) => {
                         $(
-                            match $name::render(_item, $view, Some($entity), $name, _pass) {
+                            match $name::render(_item, $view, Some($entity), $param, _pass) {
                                 RenderCommandResult::Skip => return RenderCommandResult::Skip,
                                 RenderCommandResult::Failure(reason) => return RenderCommandResult::Failure(reason),
                                 _ => {},
@@ -282,8 +274,9 @@ all_tuples!(
     0,
     15,
     C,
-    V,
-    E
+    view,
+    entity,
+    param
 );
 
 /// Wraps a [`RenderCommand`] into a state so that it can be used as a [`Draw`] function.

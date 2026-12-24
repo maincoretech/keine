@@ -1858,6 +1858,32 @@ impl Default for SpriteTransform {
     }
 }
 
+/// Sparse colour and lighting update shared by native sprite creation and transforms.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
+pub struct VisualFilterPatch {
+    pub environment_light: Option<bool>,
+    pub brightness: Option<f32>,
+    pub contrast: Option<f32>,
+    pub saturation: Option<f32>,
+}
+impl VisualFilterPatch {
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+    pub fn apply_to(self, mut filter: VisualFilter) -> VisualFilter {
+        if let Some(value) = self.brightness {
+            filter.brightness = value;
+        }
+        if let Some(value) = self.contrast {
+            filter.contrast = value;
+        }
+        if let Some(value) = self.saturation {
+            filter.saturation = value;
+        }
+        filter
+    }
+}
+
 #[cfg(test)]
 mod transform_patch_tests {
     use super::*;
@@ -1901,31 +1927,5 @@ mod transform_patch_tests {
         // Nine scalar transform channels plus one bit mask; still much smaller
         // than nine `Option<f32>` values and allocation-free to apply.
         assert_eq!(std::mem::size_of::<TransformPatch>(), 40);
-    }
-}
-
-/// Sparse colour and lighting update shared by native sprite creation and transforms.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-pub struct VisualFilterPatch {
-    pub environment_light: Option<bool>,
-    pub brightness: Option<f32>,
-    pub contrast: Option<f32>,
-    pub saturation: Option<f32>,
-}
-impl VisualFilterPatch {
-    pub fn is_empty(self) -> bool {
-        self == Self::default()
-    }
-    pub fn apply_to(self, mut filter: VisualFilter) -> VisualFilter {
-        if let Some(value) = self.brightness {
-            filter.brightness = value;
-        }
-        if let Some(value) = self.contrast {
-            filter.contrast = value;
-        }
-        if let Some(value) = self.saturation {
-            filter.saturation = value;
-        }
-        filter
     }
 }

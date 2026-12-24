@@ -196,15 +196,15 @@ mod tests {
     #[test]
     fn decode_queue_waits_without_blocking_and_releases_on_drop() {
         let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-        let mut first = Box::pin(decode_permit());
+        let mut first = std::pin::pin!(decode_permit());
         let std::task::Poll::Ready(first) = first.as_mut().poll(&mut context) else {
             panic!("first")
         };
-        let mut second = Box::pin(decode_permit());
+        let mut second = std::pin::pin!(decode_permit());
         let std::task::Poll::Ready(second) = second.as_mut().poll(&mut context) else {
             panic!("second")
         };
-        let mut waiting = Box::pin(decode_permit());
+        let mut waiting = std::pin::pin!(decode_permit());
         assert!(waiting.as_mut().poll(&mut context).is_pending());
         drop(first);
         assert!(waiting.as_mut().poll(&mut context).is_ready());

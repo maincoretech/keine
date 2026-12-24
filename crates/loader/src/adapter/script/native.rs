@@ -2472,25 +2472,23 @@ impl<'a> Parser<'a> {
                     _ => self.advance(),
                 }
             }
-            let mut token_indices = self.significant[start..self.cursor].to_vec();
-            let name = if token_indices.len() >= 2
-                && self.text(token_indices[0]) != "*"
-                && self.text(token_indices[1]) == ":"
-            {
-                let name = self.text(token_indices.remove(0)).to_owned();
-                token_indices.remove(0);
-                Some(name)
-            } else {
-                None
+            let tokens = &self.significant[start..self.cursor];
+            let (name, value_tokens) = match tokens {
+                [name, colon, value @ ..]
+                    if self.text(*name) != "*" && self.text(*colon) == ":" =>
+                {
+                    (Some(self.text(*name).to_owned()), value)
+                }
+                _ => (None, tokens),
             };
-            if token_indices.is_empty() {
+            if value_tokens.is_empty() {
                 report
                     .diagnostics
                     .push(self.error("argument must not be empty"));
             }
             args.push(Argument {
                 name,
-                token_indices,
+                token_indices: value_tokens.to_vec(),
             });
             if self.eat(")") {
                 break;
@@ -2644,9 +2642,16 @@ impl<'a> Parser<'a> {
     }
 
     fn argument_identifier(&self, argument: &Argument) -> Option<String> {
-        (argument.token_indices.len() == 1
-            && self.tokens[argument.token_indices[0]].kind == NativeTokenKind::Identifier)
-            .then(|| self.text(argument.token_indices[0]).to_owned())
+        self.argument_identifier_text(argument).map(str::to_owned)
+    }
+
+    fn argument_identifier_text(&self, argument: &Argument) -> Option<&'a str> {
+        match argument.token_indices.as_slice() {
+            [index] if self.tokens[*index].kind == NativeTokenKind::Identifier => {
+                Some(self.text(*index))
+            }
+            _ => None,
+        }
     }
 
     fn argument_sprite_target(&self, argument: &Argument) -> Option<String> {
@@ -2681,7 +2686,7 @@ impl<'a> Parser<'a> {
     }
 
     fn argument_bool(&self, argument: &Argument) -> Option<bool> {
-        match self.argument_identifier(argument)?.as_str() {
+        match self.argument_identifier_text(argument)? {
             "true" => Some(true),
             "false" => Some(false),
             _ => None,

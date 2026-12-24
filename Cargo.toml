@@ -89,7 +89,7 @@ video-native = [
 license-file = "LICENSE"
 version = "0.17.3"
 edition = "2024"
-rust-version = "1.100.0"
+rust-version = "1.101.0"
 
 # Disable icu_provider's debug eprintln! fallback in dev builds.
 # Without this, icu_provider prints "ICU4X data error: ..." to stderr
@@ -144,8 +144,8 @@ criterion = "0.8.2"
 crossbeam-channel = "0.5"
 notify = "8.2"
 noyalib = { version = "0.0.58", default-features = false, features = ["std", "fast-int", "fast-float"] }
-hakutaku-core = { git = "https://github.com/maincoretech/hakutaku", rev = "c62dc9cc3321549cc69e5476c78bb0ae1c6839ad", version = "=0.2.4" }
-hakutaku-pack = { git = "https://github.com/maincoretech/hakutaku", rev = "c62dc9cc3321549cc69e5476c78bb0ae1c6839ad", version = "=0.2.4" }
+hakutaku-core = { git = "https://github.com/maincoretech/hakutaku", rev = "32f28e741bd0154a5c96d2377b5cd801cb5118aa", version = "=0.2.5" }
+hakutaku-pack = { git = "https://github.com/maincoretech/hakutaku", rev = "32f28e741bd0154a5c96d2377b5cd801cb5118aa", version = "=0.2.5" }
 libc = "0.2"
 windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_System_Diagnostics_Debug", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 bevy = { version = "0.20.0", default-features = false }
