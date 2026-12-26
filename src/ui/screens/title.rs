@@ -636,7 +636,10 @@ fn title_glass_strength(progress: f32) -> f32 {
     TITLE_GLASS_BLUR * smoothstep(progress.clamp(0.0, 1.0))
 }
 
-pub fn handle_title_input(mut context: TitleInputContext) {
+pub fn handle_title_input(
+    mut context: TitleInputContext,
+    mut route: crate::runtime::preview::RouteCapture,
+) {
     let can_continue = context
         .preview
         .can_continue(context.state.program_fingerprint);
@@ -655,6 +658,7 @@ pub fn handle_title_input(mut context: TitleInputContext) {
         &mut context.state,
         &mut context.checkpoint,
     ) {
+        route.interrupt();
         handle_script_outcome(&mut context.commands, outcome);
         return;
     }
@@ -699,6 +703,7 @@ pub fn handle_title_input(mut context: TitleInputContext) {
                             DialogAction::Noop,
                         ));
                 } else {
+                    route.interrupt();
                     context.checkpoint.reset(&context.state);
                     *context.actions = InputActions::default();
                     log::info!(
@@ -744,6 +749,7 @@ pub fn handle_title_input(mut context: TitleInputContext) {
             context.extra.open = true;
         }
         Some(TitleAction::Start) => {
+            route.interrupt();
             let outcome = start_game(&mut context.state, &mut context.checkpoint);
             handle_script_outcome(&mut context.commands, outcome);
         }

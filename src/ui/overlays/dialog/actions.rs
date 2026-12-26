@@ -4,6 +4,7 @@ use crate::ui::foundation::Interaction;
 
 #[derive(SystemParam)]
 pub(crate) struct QuickSaveContext<'w, 's> {
+    route: crate::runtime::preview::RouteCapture<'w>,
     state: ResMut<'w, crate::runtime::resources::GameState>,
     checkpoint: ResMut<'w, crate::storage::save::ContinuationCheckpoint>,
     project_root: Res<'w, crate::runtime::resources::PersistenceRoot>,
@@ -114,7 +115,10 @@ pub fn handle_dialog_click(
                     &context.project_root,
                 ) {
                     Ok(loaded) => match loaded.restore_into(&mut context.state) {
-                        Ok(()) => context.checkpoint.reset(&context.state),
+                        Ok(()) => {
+                            context.route.interrupt();
+                            context.checkpoint.reset(&context.state);
+                        }
                         Err(error) => {
                             log::error!("quick load rejected: {error}");
                             commands.insert_resource(DialogRequest::confirmation(
@@ -130,6 +134,7 @@ pub fn handle_dialog_click(
                 }
             }
             DialogAction::BackToTitle => {
+                context.route.interrupt();
                 let continuation = context
                     .checkpoint
                     .state_for_continuation(&context.state)
@@ -217,6 +222,7 @@ pub fn handle_dialog_click(
                 ) {
                     Ok(loaded) => match loaded.restore_into(&mut context.state) {
                         Ok(()) => {
+                            context.route.interrupt();
                             context.checkpoint.reset(&context.state);
                             context.save_load.mode = None;
                         }
@@ -275,7 +281,7 @@ pub fn handle_dialog_click(
             }
             DialogAction::Noop => {}
             DialogAction::SystemMessage => {
-                if keine_core::step::resolve_system_message(&mut context.state, true) {
+                if context.route.resolve(&mut context.state, true) {
                     let outcome = crate::runtime::script_driver::resume(
                         &mut context.state,
                         &mut context.checkpoint,
@@ -295,7 +301,7 @@ pub fn handle_dialog_click(
     }
     if right_clicked
         && matches!(req.action, DialogAction::SystemMessage)
-        && keine_core::step::resolve_system_message(&mut context.state, false)
+        && context.route.resolve(&mut context.state, false)
     {
         let outcome =
             crate::runtime::script_driver::resume(&mut context.state, &mut context.checkpoint);

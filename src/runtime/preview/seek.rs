@@ -18,6 +18,23 @@ fn sync_editor_position(
     replay_source_position(state, scene, scene_name, source_step, None, initial)
 }
 
+pub(crate) fn fresh_preview(state: &State, initial: &keine_loader::ProjectInitialState) -> State {
+    State {
+        program: state.program.clone(),
+        program_fingerprint: state.program_fingerprint,
+        script_entry: state.script_entry.clone(),
+        vars: initial
+            .variables
+            .iter()
+            .chain(&initial.session_variables)
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+        session_variable_names: initial.session_variables.keys().cloned().collect(),
+        global_vars: initial.shared_variables.clone(),
+        ..State::new()
+    }
+}
+
 fn replay_source_position(
     state: &mut State,
     scene: &crate::runtime::resources::LocalSceneAssets,
@@ -44,20 +61,7 @@ fn replay_source_position(
         .iter()
         .position(|span| point(span) > requested)
         .unwrap_or(scene.action_spans.len());
-    let new_preview = || State {
-        program: state.program.clone(),
-        program_fingerprint: state.program_fingerprint,
-        script_entry: state.script_entry.clone(),
-        vars: initial
-            .variables
-            .iter()
-            .chain(&initial.session_variables)
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect(),
-        session_variable_names: initial.session_variables.keys().cloned().collect(),
-        global_vars: initial.shared_variables.clone(),
-        ..State::new()
-    };
+    let new_preview = || fresh_preview(state, &initial);
     let mut preview = new_preview();
     preview.current_scene = crate::scene::entry_scene(&preview);
     preview.ended = false;
@@ -160,7 +164,7 @@ pub(crate) fn sync_editor_source_position(
     )
 }
 
-const MAX_EDITOR_REPLAY_STEPS: usize = 65_536;
+pub(crate) const MAX_EDITOR_REPLAY_STEPS: usize = 65_536;
 const MAX_EDITOR_PRESENTATION_STEPS: usize = 1_024;
 
 pub(crate) fn seek_editor_state(
@@ -271,7 +275,7 @@ pub(crate) fn seek_editor_state(
     false
 }
 
-pub(super) fn finish_editor_presentation(preview: &mut State) -> bool {
+pub(crate) fn finish_editor_presentation(preview: &mut State) -> bool {
     for _ in 0..MAX_EDITOR_PRESENTATION_STEPS {
         if !preview.presentation_blocked() {
             return true;

@@ -12,7 +12,20 @@ impl WorkbenchPanel {
         };
         let root = root.clone();
         let file_count = *file_count;
-        let inspection = runtime_inspection(&root, true, cx);
+        let controller = cx.global_mut::<EditorDocuments>().preview(&root).ok();
+        let preview = controller.as_ref().map(|c| c.snapshot());
+        let route = controller.and_then(|controller| {
+            let snapshot = preview.as_ref()?;
+            let runtime = snapshot.runtime.as_ref()?;
+            Some(route_controls(
+                &root,
+                controller,
+                snapshot.revision,
+                &runtime.route,
+                snapshot.route_error.as_deref(),
+            ))
+        });
+        let inspection = preview.and_then(|snapshot| runtime_inspection(&root, snapshot, true));
         let diagnostics = cx.global::<EditorDocuments>().runtime_diagnostics(&root);
         let mono = Theme::global(cx).mono_font_family.clone();
 
@@ -24,6 +37,7 @@ impl WorkbenchPanel {
             .font_family(mono)
             .text_xs()
             .text_color(rgb(MUTED))
+            .when_some(route, |this, route| this.child(route))
             .child(output_line("READY", SUCCESS, root.display().to_string()))
             .child(output_line(
                 "INDEX",
@@ -72,14 +86,9 @@ impl WorkbenchPanel {
 /// the normal document owner and never issues a Replay/seek command.
 pub(super) fn runtime_inspection(
     root: &Path,
+    preview: crate::preview::PreviewSnapshot,
     variables: bool,
-    cx: &mut Context<WorkbenchPanel>,
 ) -> Option<AnyElement> {
-    let preview = cx
-        .global_mut::<EditorDocuments>()
-        .preview(root)
-        .ok()?
-        .snapshot();
     let mut content = div()
         .flex()
         .flex_col()
@@ -215,6 +224,102 @@ pub(super) fn runtime_inspection(
         }
     }
     Some(content.into_any_element())
+}
+
+fn route_controls(
+    root: &Path,
+    controller: std::sync::Arc<crate::preview::PreviewController>,
+    revision: u64,
+    status: &keine_authoring::RouteStatus,
+    error: Option<&str>,
+) -> AnyElement {
+    use keine_authoring::{RouteAction as Action, RouteStatus as Status};
+    let button = |id: &'static str, icon, hint, action| {
+        let controller = controller.clone();
+        file_action_icon(id, icon, hint)
+            .aria_label(crate::i18n::tr(hint))
+            .on_click(move |_, _, _| controller.route(revision, action))
+    };
+    let (label, count) = match status {
+        Status::Empty => ("Route", None),
+        Status::Recording(n) => ("Recording", Some(n)),
+        Status::Ready(n) => ("Recorded route", Some(n)),
+        Status::Replayed(n) => ("Route replayed", Some(n)),
+        Status::Interrupted => ("Recording interrupted", None),
+        Status::Diverged(failure) => ("Replay stopped", Some(&failure.step)),
+    };
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .child(
+            div()
+                .text_color(rgb(if matches!(status, Status::Recording(_)) {
+                    0xdb7780
+                } else {
+                    PRIMARY
+                }))
+                .child(crate::i18n::tr(label)),
+        )
+        .when_some(count, |row, n| row.child(n.to_string()));
+    row = match status {
+        Status::Recording(_) => row.child(button(
+            "route-finish",
+            AssetIconName::Square,
+            "Finish recording",
+            Action::Finish,
+        )),
+        Status::Empty | Status::Interrupted => row.child(button(
+            "route-record",
+            AssetIconName::CircleDot,
+            "Record route from entry",
+            Action::Record,
+        )),
+        _ => row.child(button(
+            "route-replay",
+            AssetIconName::Play,
+            "Replay route",
+            Action::Replay,
+        )),
+    };
+    if !matches!(status, Status::Empty | Status::Interrupted) {
+        row = row.child(button(
+            "route-clear",
+            AssetIconName::Close,
+            "Clear route",
+            Action::Clear,
+        ));
+    }
+    let mut content = div().flex().flex_col().child(row);
+    if let Some(error) = error {
+        content = content.child(
+            div()
+                .text_xs()
+                .text_color(rgb(0xdb7780))
+                .child(crate::i18n::text(error)),
+        );
+    } else if let Status::Diverged(failure) = status {
+        let location = failure.location.clone();
+        let root = root.to_owned();
+        content = content.child(
+            div()
+                .id("route-failure")
+                .text_xs()
+                .text_color(rgb(0xdb7780))
+                .child(crate::i18n::text(&failure.reason))
+                .when_some(location, |line, (path, line_no, column)| {
+                    line.cursor_pointer()
+                        .child(format!(" · {}:{line_no}:{column}", path.display()))
+                        .on_click(move |_, window, cx| {
+                            super::edits::navigate_inspection(
+                                &root, &path, line_no, column, window, cx,
+                            )
+                        })
+                }),
+        );
+    }
+    content.into_any_element()
 }
 
 fn edit_variable(

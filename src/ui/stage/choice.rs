@@ -2,7 +2,7 @@ use crate::ui::foundation::{Button, Interaction};
 use bevy::camera::visibility::RenderLayers;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
-use keine_core::{MenuState, step};
+use keine_core::MenuState;
 
 use crate::render::blur::UiBlurCamera;
 use crate::runtime::resources::GameState;
@@ -170,6 +170,7 @@ pub fn handle_choice_input(
     keys: Res<ButtonInput<KeyCode>>,
     mut state: ResMut<GameState>,
     mut checkpoint: ResMut<crate::storage::save::ContinuationCheckpoint>,
+    mut route: crate::runtime::preview::RouteCapture,
     mut root_query: Query<(Entity, &mut ChoiceRoot)>,
     interactions: Query<(&Interaction, &ChoiceButton), Changed<Interaction>>,
 ) {
@@ -228,7 +229,7 @@ pub fn handle_choice_input(
     let Some(index) = confirmed else {
         return;
     };
-    step::select_choice(&mut state, index);
+    route.choose(&mut state, index);
     if state.menu.is_some() {
         return;
     }

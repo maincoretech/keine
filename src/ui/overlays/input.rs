@@ -396,6 +396,7 @@ pub(crate) fn handle(
     mut commands: Commands,
     mut state: ResMut<GameState>,
     mut checkpoint: ResMut<crate::storage::save::ContinuationCheckpoint>,
+    mut route: crate::runtime::preview::RouteCapture,
     mut keyboard: MessageReader<KeyboardInput>,
     buttons: Query<&Interaction, (With<UserInputConfirm>, Changed<Interaction>)>,
 ) {
@@ -453,7 +454,7 @@ pub(crate) fn handle(
             }
         }
         if submit {
-            if keine_core::step::submit_user_input(state_value) {
+            if route.submit(state_value) {
                 let outcome = crate::runtime::script_driver::resume(state_value, &mut checkpoint);
                 crate::ui::title::handle_script_outcome(&mut commands, outcome);
             }

@@ -389,6 +389,21 @@ impl EngineProcess {
         }
     }
 
+    pub fn route(
+        &mut self,
+        document_revision: u64,
+        action: keine_authoring::RouteAction,
+    ) -> io::Result<()> {
+        match self.request_raw(ClientCommand::PreviewRoute {
+            document_revision,
+            action,
+        })? {
+            ServerResponse::Pong => Ok(()),
+            ServerResponse::Error { message, .. } => Err(io::Error::other(message)),
+            other => Err(unexpected("route acknowledgement", &other)),
+        }
+    }
+
     pub fn set_preview_variable(
         &mut self,
         document_revision: u64,

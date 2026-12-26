@@ -866,7 +866,13 @@ impl WorkbenchPanel {
 
         let root = root.clone();
         let root = &root;
-        let inspection = super::super::output::runtime_inspection(root, false, cx);
+        let inspection = cx
+            .global_mut::<EditorDocuments>()
+            .preview(root)
+            .ok()
+            .and_then(|controller| {
+                super::super::output::runtime_inspection(root, controller.snapshot(), false)
+            });
         let document_count = cx.global::<EditorDocuments>().open_document_count(root);
         let index = cx.global::<EditorDocuments>().authoring(root);
         let has_selection = cx.global::<EditorDocuments>().selection(root).is_some();

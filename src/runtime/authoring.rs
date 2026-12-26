@@ -705,6 +705,23 @@ fn handle(
                 column: *column,
             })
         }
+        ClientCommand::PreviewRoute {
+            document_revision,
+            action,
+        } => {
+            require_revision(session, *document_revision)?;
+            let runtime =
+                runtime.ok_or((ErrorCode::InvalidRequest, "Preview is not running".into()))?;
+            if super::preview::document_revision(runtime) != Some(*document_revision) {
+                return Err((
+                    ErrorCode::StaleRevision,
+                    "Sync the script before replaying".into(),
+                ));
+            }
+            super::preview::control_route(runtime, *action)
+                .map_err(|message| (ErrorCode::InvalidRequest, message.into()))?;
+            Ok(ServerResponse::Pong)
+        }
         ClientCommand::SetPreviewVariable {
             document_revision,
             name,
@@ -1040,21 +1057,12 @@ fn send_error(
 mod tests {
     use super::*;
 
-    #[test]
-    fn live_reload_rejects_errors_tracks_applied_revision_and_keeps_noop_state() {
+    fn preview_app(root: &Path) -> bevy::prelude::App {
         use crate::runtime::{preview, resources::*};
         use crate::scene::images::ImageRoleRegistry;
         use crate::storage::save::ContinuationCheckpoint;
         use bevy::prelude::*;
-        use keine_core::{State, Value, config::GameConfig};
-        use std::sync::Arc;
-
-        let mut session = Session::new("reload-regression").unwrap();
-        let root = &session.overlay.root;
-        fs::create_dir_all(root.join("scripts")).unwrap();
-        let path = root.join("scripts/main.shou");
-        let source = "scene main {\n background(room),\n let score = 0,\n score += 1,\n \"old\",\n call(helper)\n}\nscene helper { \"helper\" }\n";
-        fs::write(&path, source).unwrap();
+        use keine_core::{State, config::GameConfig};
         let config = GameConfig {
             adapter: keine_core::config::AdapterConfig {
                 script: "keine".into(),
@@ -1084,6 +1092,122 @@ mod tests {
         .init_resource::<LocalAssetManifest>()
         .init_resource::<ImageRoleRegistry>()
         .init_resource::<ContinuationCheckpoint>();
+        app
+    }
+
+    #[test]
+    fn recorded_route_survives_reordering_and_rejects_missing_choices_atomically() {
+        use crate::runtime::{preview, resources::GameState};
+        use bevy::ecs::system::SystemState;
+        use bevy::prelude::ResMut;
+        use keine_authoring::{RouteAction, RouteStatus};
+        let loader = LoaderRegistry::default();
+        let mut session = Session::new("route-regression").unwrap();
+        let root = &session.overlay.root;
+        let path = root.join("scripts/main.shou");
+        let script = |choices: &str| {
+            format!(
+                r#"scene main {{
+            choice("Where?") {{ {choices} }},
+            story.end()
+        }}"#
+            )
+        };
+        fs::write(
+            &path,
+            script(r#""Left": "Wrong", @right "Right": @goal "Here""#),
+        )
+        .unwrap();
+        let mut app = preview_app(root);
+        let world = app.world_mut();
+        assert!(preview::control_route(world, RouteAction::Record).is_err());
+        preview::reload_source(world, 1).unwrap();
+        session.document_revision = 1;
+        let control = |world: &mut World, session: &mut Session, revision, action| {
+            handle(
+                &loader,
+                session,
+                Some(world),
+                &ClientCommand::PreviewRoute {
+                    document_revision: revision,
+                    action,
+                },
+            )
+        };
+        control(world, &mut session, 1, RouteAction::Record).unwrap();
+        assert!(control(world, &mut session, 1, RouteAction::Finish).is_err());
+        let mut params = SystemState::<(preview::RouteCapture, ResMut<GameState>)>::new(world);
+        {
+            let (mut capture, mut state) = params.get_mut(world).unwrap();
+            capture.choose(&mut state, 1);
+            crate::runtime::script_driver::resume_for_tooling(&mut state);
+            assert_eq!(state.dialogue.as_ref().unwrap().text, "Here");
+        }
+        control(world, &mut session, 1, RouteAction::Finish).unwrap();
+        assert_eq!(
+            preview::runtime_snapshot(world).route,
+            RouteStatus::Ready(1)
+        );
+        fs::write(
+            &path,
+            script(r#"@right "Updated": @goal "New line", "Left": "Wrong""#),
+        )
+        .unwrap();
+        assert!(preview::reload_source(world, 2).unwrap());
+        session.document_revision = 2;
+        assert!(control(world, &mut session, 1, RouteAction::Replay).is_err());
+        control(world, &mut session, 2, RouteAction::Replay).unwrap();
+        assert_eq!(
+            preview::runtime_snapshot(world).route,
+            RouteStatus::Replayed(1)
+        );
+        assert_eq!(
+            world
+                .resource::<GameState>()
+                .dialogue
+                .as_ref()
+                .unwrap()
+                .text,
+            "New line"
+        );
+
+        fs::write(&path, script(r#""Left": "Wrong""#)).unwrap();
+        assert!(preview::reload_source(world, 3).unwrap());
+        session.document_revision = 3;
+        let before = world.resource::<GameState>().0.clone();
+        control(world, &mut session, 3, RouteAction::Replay).unwrap();
+        assert_eq!(world.resource::<GameState>().0, before);
+        assert!(matches!(
+            preview::runtime_snapshot(world).route,
+            RouteStatus::Diverged(failure) if failure.step == 1 && matches!(failure.location, Some((_, 2, _)))
+        ));
+        control(world, &mut session, 3, RouteAction::Clear).unwrap();
+        assert_eq!(preview::runtime_snapshot(world).route, RouteStatus::Empty);
+        control(world, &mut session, 3, RouteAction::Record).unwrap();
+        fs::write(&path, script(r#""Left": "Changed""#)).unwrap();
+        assert!(preview::reload_source(world, 4).unwrap());
+        assert_eq!(
+            preview::runtime_snapshot(world).route,
+            RouteStatus::Interrupted
+        );
+    }
+
+    #[test]
+    fn live_reload_rejects_errors_tracks_applied_revision_and_keeps_noop_state() {
+        use crate::runtime::{preview, resources::*};
+        use crate::scene::images::ImageRoleRegistry;
+        use crate::storage::save::ContinuationCheckpoint;
+        use bevy::prelude::DetectChanges;
+        use keine_core::Value;
+        use std::sync::Arc;
+
+        let mut session = Session::new("reload-regression").unwrap();
+        let root = &session.overlay.root;
+        fs::create_dir_all(root.join("scripts")).unwrap();
+        let path = root.join("scripts/main.shou");
+        let source = "scene main {\n background(room),\n let score = 0,\n score += 1,\n \"old\",\n call(helper)\n}\nscene helper { \"helper\" }\n";
+        fs::write(&path, source).unwrap();
+        let mut app = preview_app(root);
         let world = app.world_mut();
         preview::reload_source(world, 1).unwrap();
         assert_eq!(preview::document_revision(world), Some(1));

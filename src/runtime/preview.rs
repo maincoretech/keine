@@ -57,7 +57,8 @@ impl Plugin for AuthoringPreviewPlugin {
             .take()
             .expect("authoring preview plugin may only be built once");
         app.insert_resource(PreviewDocumentRevision(config.document_revision))
-            .init_resource::<AuthoringPreviewSession>();
+            .init_resource::<AuthoringPreviewSession>()
+            .init_resource::<route::Route>();
     }
 }
 
@@ -106,6 +107,7 @@ pub(crate) fn reload_source(world: &mut World, revision: u64) -> Result<bool> {
     if restarted {
         world.resource_mut::<GameState>().set_changed();
     }
+    route::source_changed(world, restarted);
     set_document_revision(world, revision);
     if restarted {
         keep_loading_frames_alive(world);
@@ -132,13 +134,16 @@ pub(crate) fn seek_source(world: &mut World, path: &Path, line: usize, column: u
     );
     if accepted {
         state.set_changed();
+        route::interrupt(world);
         keep_loading_frames_alive(world);
     }
     accepted
 }
 
 mod inspection;
+mod route;
 pub(crate) use inspection::runtime_snapshot;
+pub(crate) use route::{RouteCapture, control_route};
 
 pub(crate) fn source_location(world: &World) -> Option<(PathBuf, usize, usize)> {
     let state = world.get_resource::<GameState>()?;
@@ -210,6 +215,7 @@ pub(crate) fn set_variable(
         Value::Str(_) => Value::Str(value.into()),
         Value::Array(_) => return Err("Array editing is not supported".into()),
     };
+    route::interrupt(world);
     Ok(())
 }
 

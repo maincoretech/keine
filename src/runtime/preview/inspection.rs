@@ -34,6 +34,7 @@ pub(crate) fn runtime_snapshot(world: &World) -> RuntimeSnapshot {
     };
     let mut snapshot = RuntimeSnapshot {
         scene: bounded(&state.current_scene, MAX_VALUE_BYTES),
+        route: route::status(world),
         cursor: state.cursor,
         checkpoint_is_live: state.persistence_safety().is_exact() && !state.ended,
         ..Default::default()

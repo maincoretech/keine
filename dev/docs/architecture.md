@@ -68,6 +68,7 @@ Runtime 内部按以下职责定位代码，原有入口继续由对应模块导
 | `runtime/tick.rs` | 每帧播放调度、文字时钟、演出推进；统一维护执行顺序 |
 | `runtime/script/reload.rs` | 后台脚本重建与完成后的状态安装 |
 | `runtime/preview/seek.rs` | Editor 源位置定位、确定性重放与 Program 替换后的状态重建 |
+| `runtime/preview/route.rs` | Preview 记录已接受的分支决定，从初始状态重放，目标匹配后才替换现场 |
 
 `reload` / `seek` 由 `tick` 装配为内部子模块，已有 `tick::*` 调用路径保持兼容。
 

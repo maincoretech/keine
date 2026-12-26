@@ -24,6 +24,7 @@ use reload::{HotReloadPipeline, reload_scripts_if_changed};
 #[path = "preview/seek.rs"]
 mod seek;
 pub(crate) use seek::{
+    MAX_EDITOR_REPLAY_STEPS, finish_editor_presentation, fresh_preview,
     restart_after_program_reload, seek_editor_state, sync_editor_source_position,
 };
 

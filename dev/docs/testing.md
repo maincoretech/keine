@@ -152,6 +152,8 @@ Fuzz/ASan 的工具链、时间预算和调用以 Media Safety workflow 为准�
 | --- | --- |
 | Flow 条件真/假、语法错误、缺失变量、除零 | Core `flow_conditions_distinguish_false_from_evaluation_failure` |
 | 运行时错误定位在返回标题后保留 | Preview `checkpoint_and_failure_positions_survive_transient_presentation_and_title_cleanup`，由真实 Flow 错误生成诊断 |
+| 预览录制、重排选项、过期 revision、选项删除后保留现场与失败定位 | Authoring `recorded_route_survives_reordering_and_rejects_missing_choices_atomically` |
+| 输入校验、否定确认、对白和结局两种终点 | Preview `route_records_only_accepted_input_and_replays_negative_confirmation` |
 | 18 类瞬态动作及 Flow/SpriteVisual 包装，前置检查点与 Save v11 往返重放 | Driver `transient_action_families_round_trip_the_pre_action_save_boundary` |
 | 点击与自动到期同帧，只跨过一个等待点 | Tick `playback_manual_and_automatic_advance_cannot_cross_two_yields_in_one_frame` |
 | 自动播放等待语音同步、加载、实际队列 EOF 后的阅读延时；暂停/静音和菜单不提前推进，同文件下一句重新等待 | Tick `playback_auto_waits_for_voice_eof_and_then_reading_delay`、`playback_auto_waits_for_pending_voice_and_releases_after_failed_player_cleanup`；使用无设备 Rodio 队列，恢复同一光标及真实失败清理 |

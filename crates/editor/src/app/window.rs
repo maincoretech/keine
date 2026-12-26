@@ -210,6 +210,7 @@ pub(super) struct WorkbenchWindow {
     preview_reload: Option<keine_authoring::PreviewReload>,
     preview_position: Option<(PathBuf, usize, usize)>,
     preview_runtime: Option<keine_authoring::RuntimeSnapshot>,
+    preview_route_error: Option<String>,
     audition_status: (Option<PathBuf>, Option<String>, bool, u32),
     focus: FocusHandle,
 }
@@ -366,7 +367,10 @@ impl WorkbenchWindow {
                         this.audition_status = audition_status;
                         cx.refresh_windows();
                     }
-                    if this.preview_runtime != snapshot.runtime {
+                    if this.preview_runtime != snapshot.runtime
+                        || this.preview_route_error != snapshot.route_error
+                    {
+                        this.preview_route_error = snapshot.route_error;
                         this.preview_runtime = snapshot.runtime;
                         cx.refresh_windows();
                     }
@@ -473,6 +477,7 @@ impl WorkbenchWindow {
             preview_reload: None,
             preview_position: None,
             preview_runtime: None,
+            preview_route_error: None,
             audition_status: (None, None, false, 0),
             focus,
         }
@@ -505,6 +510,7 @@ impl WorkbenchWindow {
             preview_reload: None,
             preview_position: None,
             preview_runtime: None,
+            preview_route_error: None,
             audition_status: (None, None, false, 0),
             focus: cx.focus_handle(),
         }

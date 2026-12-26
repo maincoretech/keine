@@ -138,6 +138,7 @@ gpui_kit::assets::icon_assets!(
     EditorExtraIcons,
     [
         Braces,
+        CircleDot,
         Clipboard,
         Clock,
         Film,
@@ -1122,6 +1123,8 @@ mod tests {
         for icon in [
             preview_transport_icon(false),
             preview_transport_icon(true),
+            AssetIconName::CircleDot,
+            AssetIconName::Close,
             AssetIconName::SkipForward,
         ] {
             assert!(

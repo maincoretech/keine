@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub const PROTOCOL_VERSION: u32 = 13;
+pub const PROTOCOL_VERSION: u32 = 14;
 pub const MAX_MESSAGE_BYTES: usize = 256 * 1024;
 pub const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
 pub const SNAPSHOT_CHUNK_BYTES: usize = 128 * 1024;
@@ -85,6 +85,10 @@ pub enum ClientCommand {
     PauseAudition {
         paused: bool,
     },
+    PreviewRoute {
+        document_revision: u64,
+        action: RouteAction,
+    },
     SetPreviewVariable {
         document_revision: u64,
         name: String,
@@ -103,6 +107,34 @@ pub struct ServerMessage {
     pub response: ServerResponse,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RouteAction {
+    Record,
+    Finish,
+    Replay,
+    Clear,
+}
+
+/// Recorded answers stay in the Preview process. Only progress and the first
+/// divergence are published to the workbench.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum RouteStatus {
+    #[default]
+    Empty,
+    Recording(usize),
+    Ready(usize),
+    Replayed(usize),
+    Interrupted,
+    Diverged(Box<RouteFailure>),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RouteFailure {
+    pub step: usize,
+    pub reason: String,
+    pub location: Option<(PathBuf, usize, usize)>,
+}
+
 /// Read-only, latest-wins runtime inspection. Values are bounded display strings;
 /// source positions always belong to the accompanying document revision.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -111,6 +143,7 @@ pub struct RuntimeSnapshot {
     /// Zero-based next action; the executed action is cursor.saturating_sub(1).
     pub cursor: usize,
     pub waiting: Vec<String>,
+    pub route: RouteStatus,
     pub variables: Vec<(String, String)>,
     /// Indices with complete scalar values and names (arrays/truncated rows stay read-only).
     pub editable_variables: Vec<usize>,

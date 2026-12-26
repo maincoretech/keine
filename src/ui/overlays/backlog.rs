@@ -712,7 +712,10 @@ pub fn scroll_backlog(mut context: BacklogScrollContext) {
     }
 }
 
-pub fn handle_backlog_action(mut context: BacklogActionContext) {
+pub fn handle_backlog_action(
+    mut context: BacklogActionContext,
+    mut route: crate::runtime::preview::RouteCapture,
+) {
     let Some(action) = context
         .interactions
         .iter()
@@ -725,6 +728,7 @@ pub fn handle_backlog_action(mut context: BacklogActionContext) {
     match action {
         BacklogAction::Restore(index) => {
             if context.state.restore_backlog(index) {
+                route.interrupt();
                 context.checkpoint.reset(&context.state);
                 context.ui.open = false;
             }

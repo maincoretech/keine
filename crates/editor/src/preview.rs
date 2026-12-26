@@ -42,6 +42,7 @@ pub struct PreviewSnapshot {
     pub audition_gain_db: f32,
     pub audition_error: Option<String>,
     pub variable_error: Option<String>,
+    pub route_error: Option<String>,
 }
 
 impl Default for PreviewSnapshot {
@@ -58,6 +59,7 @@ impl Default for PreviewSnapshot {
             audition_gain_db: 0.0,
             audition_error: None,
             variable_error: None,
+            route_error: None,
         }
     }
 }
@@ -83,6 +85,7 @@ impl PreviewSnapshot {
         self.runtime = None;
         self.diagnostics.clear();
         self.variable_error = None;
+        self.route_error = None;
         if let Some(keine_authoring::PreviewReload::Rejected {
             diagnostic: Some(diagnostic),
             ..
@@ -96,6 +99,10 @@ impl PreviewSnapshot {
 
 enum PreviewCommand {
     Start,
+    Route {
+        revision: u64,
+        action: keine_authoring::RouteAction,
+    },
     SetVariable {
         revision: u64,
         name: String,
@@ -158,7 +165,7 @@ impl PendingCommands {
                     self.bytes = bytes;
                 }
             }
-            command @ PreviewCommand::Replay { .. } => {
+            command @ (PreviewCommand::Replay { .. } | PreviewCommand::Route { .. }) => {
                 if !self.failed {
                     self.replay = Some(command);
                 }
@@ -337,6 +344,11 @@ impl PreviewController {
         self.commands.send(PreviewCommand::StopAudition);
     }
 
+    pub fn route(&self, revision: u64, action: keine_authoring::RouteAction) {
+        self.commands
+            .send(PreviewCommand::Route { revision, action });
+    }
+
     pub fn set_variable(
         &self,
         revision: u64,
@@ -434,6 +446,18 @@ impl Worker {
         let restart = matches!(command, PreviewCommand::RestartAudition(..));
         let result = match command {
             PreviewCommand::Start => self.start(),
+            PreviewCommand::Route { revision, action } => {
+                let result = if revision != self.revision {
+                    Err(io::Error::other("Sync the script before replaying"))
+                } else {
+                    self.engine
+                        .as_mut()
+                        .ok_or_else(|| io::Error::other("Preview is not running"))
+                        .and_then(|engine| engine.route(revision, action))
+                };
+                self.mutate(|snapshot| snapshot.route_error = result.err().map(|e| e.to_string()));
+                Ok(())
+            }
             PreviewCommand::SetVariable {
                 revision,
                 name,
@@ -587,6 +611,7 @@ impl Worker {
         let revision = self.revision;
         self.mutate(|snapshot| {
             snapshot.lifecycle = PreviewLifecycle::Running;
+            snapshot.route_error = None;
             snapshot.reload = None;
             snapshot.revision = revision;
             snapshot.runtime_position = None;
