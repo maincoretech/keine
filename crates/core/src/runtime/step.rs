@@ -136,6 +136,9 @@ fn execute_step(
     // Keep an independent handle to immutable script data. Actions can then be
     // borrowed for dispatch while the rest of `state` is updated in place.
     let program = Arc::clone(&state.program);
+    // A batch can run many actions in one scene. Refresh only on scene changes,
+    // including returns that fall through the end of a called scene.
+    let mut actions = program.scene(&state.current_scene).unwrap_or_default();
 
     for _ in 0..MAX_FORWARD_ACTIONS {
         if stop
@@ -143,13 +146,11 @@ fn execute_step(
         {
             return StepResult::EndOfScene;
         }
-        let Some(action) = program
-            .scene(&state.current_scene)
-            .and_then(|scene| scene.get(state.cursor))
-        else {
+        let Some(action) = actions.get(state.cursor) else {
             if let Some(frame) = state.scene_stack.pop() {
                 state.current_scene = frame.scene;
                 state.cursor = frame.cursor;
+                actions = program.scene(&state.current_scene).unwrap_or_default();
                 continue;
             }
             return StepResult::EndOfScene;
@@ -944,17 +945,19 @@ fn execute_step(
             Action::ChangeScene(scene) => {
                 let scene = interpolate(scene, &state.vars, &state.global_vars);
                 debug!("ChangeScene: {}", scene);
-                enter_scene(state, &scene);
+                if let Some(next_scene) = program.scene(&scene) {
+                    enter_scene(state, scene);
+                    actions = next_scene;
+                } else {
+                    log::warn!("scene target does not exist: {scene}");
+                }
             }
             Action::CallScene(scene) => {
                 let scene = interpolate(scene, &state.vars, &state.global_vars);
                 debug!("CallScene: {}", scene);
-                if program.contains_scene(&scene) {
-                    state.scene_stack.push(SceneFrame {
-                        scene: state.current_scene.clone(),
-                        cursor: state.cursor,
-                    });
-                    enter_scene(state, &scene);
+                if let Some(called) = program.scene(&scene) {
+                    call_scene(state, scene);
+                    actions = called;
                 } else {
                     log::warn!("CallScene target does not exist: {scene}");
                 }
@@ -966,6 +969,7 @@ fn execute_step(
                 };
                 state.current_scene = frame.scene;
                 state.cursor = frame.cursor;
+                actions = program.scene(&state.current_scene).unwrap_or_default();
             }
             Action::End => {
                 debug!("End");
@@ -1585,12 +1589,9 @@ fn execute_step(
                 };
                 if let Some(target) = target {
                     let target = interpolate(target, &state.vars, &state.global_vars);
-                    if state.program.scene(&target).is_some() {
-                        state.scene_stack.push(crate::state::SceneFrame {
-                            scene: state.current_scene.clone(),
-                            cursor: state.cursor,
-                        });
-                        enter_scene(state, &target);
+                    if let Some(called) = program.scene(&target) {
+                        call_scene(state, target);
+                        actions = called;
                     } else {
                         log::warn!("conditional call target is missing");
                     }
@@ -2145,19 +2146,22 @@ fn assign_value(
     }
 }
 
-fn enter_scene(state: &mut State, scene: &str) -> bool {
-    if !state.program.contains_scene(scene) {
-        log::warn!("scene target does not exist: {scene}");
-        return false;
-    }
-    state.current_scene = scene.to_owned();
+fn call_scene(state: &mut State, scene: String) {
+    state.scene_stack.push(SceneFrame {
+        scene: std::mem::take(&mut state.current_scene),
+        cursor: state.cursor,
+    });
+    enter_scene(state, scene);
+}
+
+fn enter_scene(state: &mut State, scene: String) {
+    state.current_scene = scene;
     state.cursor = 0;
     state.dialogue = None;
     state.active_dialogue_source_id = None;
     state.dialogue_retraction = None;
     state.menu = None;
     state.stage_animation = None;
-    true
 }
 
 /// Handle user clicking to advance past a dialogue.
@@ -2419,15 +2423,15 @@ pub fn select_choice(state: &mut State, index: usize) {
             }
         }
         ChoiceTarget::ChangeScene(scene) => {
-            enter_scene(state, &scene);
+            if state.program.contains_scene(&scene) {
+                enter_scene(state, scene);
+            } else {
+                log::warn!("scene target does not exist: {scene}");
+            }
         }
         ChoiceTarget::CallScene(scene) => {
             if state.program.contains_scene(&scene) {
-                state.scene_stack.push(SceneFrame {
-                    scene: state.current_scene.clone(),
-                    cursor: state.cursor,
-                });
-                enter_scene(state, &scene);
+                call_scene(state, scene);
             }
         }
         ChoiceTarget::Continue | ChoiceTarget::Assign(_) => {}

@@ -548,6 +548,14 @@ fn build_opened_app(
         .set(super::platform::log_plugin(
             options.benchmark.is_some() || options.startup_capture.is_some(),
         ));
+    // macOS requires winit's event loop on the main thread. Preview unit tests
+    // inspect the app on a worker thread without running a window event loop.
+    #[cfg(all(test, target_os = "macos"))]
+    let plugins = if authoring_preview {
+        plugins.disable::<bevy::winit::WinitPlugin>()
+    } else {
+        plugins
+    };
     app.add_plugins(plugins)
         .insert_resource(ClearColor(Color::BLACK));
     if remember_window {

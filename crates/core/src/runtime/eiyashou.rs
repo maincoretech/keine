@@ -37,6 +37,7 @@ fn evaluate_at_depth(
     if depth > MAX_EXPRESSION_DEPTH {
         return Err(EiyashouRuntimeError::ExpressionTooDeep);
     }
+    use EiyashouBinaryOp as Op;
     match expression {
         EiyashouExpr::Literal(value) => Ok(value.clone()),
         EiyashouExpr::Variable(name) => variables
@@ -70,6 +71,27 @@ fn evaluate_at_depth(
                 _ => Err(EiyashouRuntimeError::TypeMismatch),
             }
         }
+        EiyashouExpr::Binary {
+            op: op @ (Op::Equal | Op::NotEqual | Op::In),
+            left,
+            right,
+        } => {
+            let left = read_operand(left, variables, depth + 1)?;
+            let right = read_operand(right, variables, depth + 1)?;
+            if *op == Op::In {
+                let Value::Array(values) = right.as_ref() else {
+                    return Err(EiyashouRuntimeError::TypeMismatch);
+                };
+                ensure_list_element_type(values, &left)?;
+                Ok(Value::Bool(
+                    values.iter().any(|value| value_equal(value, &left)),
+                ))
+            } else {
+                ensure_same_value_type(&left, &right)?;
+                let equal = value_equal(&left, &right);
+                Ok(Value::Bool(if *op == Op::Equal { equal } else { !equal }))
+            }
+        }
         EiyashouExpr::Binary { op, left, right } => {
             let left = evaluate_at_depth(left, variables, depth + 1)?;
             if *op == EiyashouBinaryOp::And {
@@ -96,7 +118,7 @@ fn evaluate_at_depth(
             apply_binary(*op, left, right)
         }
         EiyashouExpr::Index { list, index } => {
-            let list = list_operand(list, variables, depth + 1)?;
+            let list = read_operand(list, variables, depth + 1)?;
             let Value::Array(values) = list.as_ref() else {
                 return Err(EiyashouRuntimeError::TypeMismatch);
             };
@@ -107,7 +129,7 @@ fn evaluate_at_depth(
                 .ok_or(EiyashouRuntimeError::IndexOutOfBounds)
         }
         EiyashouExpr::Length(list) => {
-            let list = list_operand(list, variables, depth + 1)?;
+            let list = read_operand(list, variables, depth + 1)?;
             let Value::Array(values) = list.as_ref() else {
                 return Err(EiyashouRuntimeError::TypeMismatch);
             };
@@ -118,9 +140,8 @@ fn evaluate_at_depth(
     }
 }
 
-// List queries borrow stored values; computed operands retain normal evaluation
-// and the same depth budget. Indexing only clones the selected result.
-fn list_operand<'a>(
+// Read-only operations can borrow variables and literals, including whole lists.
+fn read_operand<'a>(
     expression: &'a EiyashouExpr,
     variables: &'a HashMap<String, Value>,
     depth: usize,
@@ -172,11 +193,9 @@ pub fn assign(
             return Ok(());
         }
         let current = variables
-            .get(name)
-            .cloned()
+            .get_mut(name)
             .ok_or(EiyashouRuntimeError::UnknownVariable)?;
-        let value = assign_value(current, value, operation)?;
-        variables.insert(name.clone(), value);
+        *current = assign_value(current, value, operation)?;
         return Ok(());
     }
 
@@ -195,10 +214,9 @@ pub fn assign(
         return Err(EiyashouRuntimeError::TypeMismatch);
     };
     let current = values
-        .get(index)
-        .cloned()
+        .get_mut(index)
         .ok_or(EiyashouRuntimeError::IndexOutOfBounds)?;
-    values[index] = assign_value(current, right, operation)?;
+    *current = assign_value(current, right, operation)?;
     Ok(())
 }
 
@@ -296,13 +314,13 @@ pub fn mutate_list(
 }
 
 fn assign_value(
-    current: Value,
+    current: &Value,
     right: Value,
     operation: EiyashouAssignOp,
 ) -> Result<Value, EiyashouRuntimeError> {
     if operation == EiyashouAssignOp::Replace {
-        ensure_same_value_type(&current, &right)?;
-        return Ok(promote_for_target(&current, right));
+        ensure_same_value_type(current, &right)?;
+        return Ok(promote_for_target(current, right));
     }
     let operator = match operation {
         EiyashouAssignOp::Add => EiyashouBinaryOp::Add,
@@ -312,7 +330,7 @@ fn assign_value(
         EiyashouAssignOp::Remainder => EiyashouBinaryOp::Remainder,
         EiyashouAssignOp::Replace => unreachable!(),
     };
-    apply_binary(operator, current, right)
+    apply_binary(operator, current.clone(), right)
 }
 
 fn apply_binary(
@@ -322,26 +340,8 @@ fn apply_binary(
 ) -> Result<Value, EiyashouRuntimeError> {
     use EiyashouBinaryOp as Op;
     match operation {
-        Op::Equal | Op::NotEqual => {
-            ensure_same_value_type(&left, &right)?;
-            let equal = value_equal(&left, &right);
-            Ok(Value::Bool(if operation == Op::Equal {
-                equal
-            } else {
-                !equal
-            }))
-        }
-        Op::And | Op::Or => Err(EiyashouRuntimeError::TypeMismatch),
-        Op::In => {
-            let Value::Array(values) = right else {
-                return Err(EiyashouRuntimeError::TypeMismatch);
-            };
-            if let Some(first) = values.first() {
-                ensure_same_value_type(first, &left)?;
-            }
-            Ok(Value::Bool(
-                values.iter().any(|value| value_equal(value, &left)),
-            ))
+        Op::Equal | Op::NotEqual | Op::In | Op::And | Op::Or => {
+            unreachable!("read-only and short-circuit operators are evaluated separately")
         }
         Op::Add if matches!((&left, &right), (Value::Str(_), Value::Str(_))) => {
             let (Value::Str(left), Value::Str(right)) = (left, right) else {
@@ -440,6 +440,9 @@ fn numeric_f64(left: &Value, right: &Value) -> Result<(f64, f64), EiyashouRuntim
 }
 
 fn numeric_compare(left: &Value, right: &Value) -> Result<Ordering, EiyashouRuntimeError> {
+    if let (Value::Int(left), Value::Int(right)) = (left, right) {
+        return Ok(left.cmp(right));
+    }
     let (left, right) = numeric_f64(left, right)?;
     left.partial_cmp(&right)
         .ok_or(EiyashouRuntimeError::NonFiniteFloat)
@@ -499,7 +502,7 @@ mod tests {
 
     #[test]
     fn evaluation_depth_budget_covers_every_recursive_operand() {
-        for shape in 0..7 {
+        for shape in 0..8 {
             let mut expression = integer(1);
             for _ in 1..MAX_EXPRESSION_DEPTH {
                 expression = match shape {
@@ -522,6 +525,11 @@ mod tests {
                     5 => EiyashouExpr::Index {
                         list: Box::new(expression),
                         index: Box::new(integer(0)),
+                    },
+                    6 => EiyashouExpr::Binary {
+                        op: EiyashouBinaryOp::Equal,
+                        left: Box::new(expression),
+                        right: Box::new(integer(1)),
                     },
                     _ => EiyashouExpr::Index {
                         list: Box::new(EiyashouExpr::EmptyList(crate::EiyashouScalarType::Int)),
@@ -546,9 +554,20 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_large_integers_remain_ordered() {
+        let less = EiyashouExpr::Binary {
+            op: EiyashouBinaryOp::Less,
+            left: Box::new(integer(i64::MAX - 1)),
+            right: Box::new(integer(i64::MAX)),
+        };
+        assert_eq!(evaluate(&less, &HashMap::new()), Ok(Value::Bool(true)));
+    }
+
+    #[test]
     fn list_queries_preserve_values_errors_and_computed_operands() {
+        use EiyashouBinaryOp as Op;
         let stored = Value::Array(vec![Value::Int(3), Value::Int(7)]);
-        let variables = HashMap::from([("items".into(), stored.clone())]);
+        let mut variables = HashMap::from([("items".into(), stored.clone())]);
         for list in [
             EiyashouExpr::Variable("items".into()),
             EiyashouExpr::Literal(stored.clone()),
@@ -558,6 +577,31 @@ mod tests {
                 evaluate(&EiyashouExpr::Length(Box::new(list.clone())), &variables),
                 Ok(Value::Int(2))
             );
+            for (op, left, expected) in [
+                (Op::In, integer(7), Ok(Value::Bool(true))),
+                (
+                    Op::In,
+                    EiyashouExpr::Literal(Value::Bool(true)),
+                    Err(EiyashouRuntimeError::TypeMismatch),
+                ),
+                (
+                    Op::NotEqual,
+                    EiyashouExpr::Variable("items".into()),
+                    Ok(Value::Bool(false)),
+                ),
+                (
+                    Op::Equal,
+                    EiyashouExpr::Variable("missing".into()),
+                    Err(EiyashouRuntimeError::UnknownVariable),
+                ),
+            ] {
+                let query = EiyashouExpr::Binary {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(list.clone()),
+                };
+                assert_eq!(evaluate(&query, &variables), expected);
+            }
             for (index, expected) in [
                 (1, Ok(Value::Int(7))),
                 (-1, Err(EiyashouRuntimeError::IndexOutOfBounds)),
@@ -575,6 +619,16 @@ mod tests {
                 );
             }
         }
+        assert_eq!(
+            assign(
+                &mut variables,
+                &EiyashouPlace::Variable("items".into()),
+                &integer(0),
+                EiyashouAssignOp::Replace,
+                false
+            ),
+            Err(EiyashouRuntimeError::TypeMismatch)
+        );
         assert_eq!(variables["items"], stored);
         for (list, expected) in [
             (integer(0), EiyashouRuntimeError::TypeMismatch),

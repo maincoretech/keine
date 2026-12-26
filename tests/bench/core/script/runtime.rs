@@ -166,8 +166,8 @@ fn bench_markup(c: &mut Criterion) {
 }
 
 fn bench_list_reads(c: &mut Criterion) {
-    use keine_core::EiyashouExpr;
     use keine_core::runtime::eiyashou::evaluate;
+    use keine_core::{EiyashouBinaryOp, EiyashouExpr};
     use std::collections::HashMap;
 
     let mut group = c.benchmark_group("eiyashou_list_read");
@@ -179,6 +179,30 @@ fn bench_list_reads(c: &mut Criterion) {
         let list = EiyashouExpr::Variable("items".into());
         for (name, expression) in [
             ("length", EiyashouExpr::Length(Box::new(list.clone()))),
+            (
+                "contains_first",
+                EiyashouExpr::Binary {
+                    op: EiyashouBinaryOp::In,
+                    left: Box::new(EiyashouExpr::Literal(Value::Int(0))),
+                    right: Box::new(list.clone()),
+                },
+            ),
+            (
+                "contains_missing",
+                EiyashouExpr::Binary {
+                    op: EiyashouBinaryOp::In,
+                    left: Box::new(EiyashouExpr::Literal(Value::Int(-1))),
+                    right: Box::new(list.clone()),
+                },
+            ),
+            (
+                "equal",
+                EiyashouExpr::Binary {
+                    op: EiyashouBinaryOp::Equal,
+                    left: Box::new(list.clone()),
+                    right: Box::new(list.clone()),
+                },
+            ),
             (
                 "index",
                 EiyashouExpr::Index {

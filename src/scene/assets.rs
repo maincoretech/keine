@@ -253,27 +253,26 @@ pub fn prefetch_local_assets(
     mut previous: Local<PrefetchState>,
 ) {
     let (image_roles, image_sizes, audio_sizes) = loaded_assets;
-    let rebuild = !previous.matches(&state) || manifest.is_changed() || config.is_changed();
+    let rebuild = cache.is_added()
+        || !previous.matches(&state)
+        || manifest.is_changed()
+        || config.is_changed();
     if rebuild {
         previous.capture(&state);
         previous.plan = build_asset_plan(&state, &config, &manifest);
         cache.handles.retain(|path, _| previous.plan.retains(path));
+        for (path, kind) in &previous.plan.critical {
+            cache
+                .handles
+                .entry(path.clone())
+                .or_insert_with(|| load_handle(&asset_server, &image_roles, path.clone(), *kind));
+        }
+        cache.critical = previous.plan.critical.keys().cloned().collect();
     } else if previous.plan.fully_admitted(&cache)
         && !image_sizes.is_changed()
         && !audio_sizes.is_changed()
     {
         return;
-    }
-
-    for (path, kind) in &previous.plan.critical {
-        cache
-            .handles
-            .entry(path.clone())
-            .or_insert_with(|| load_handle(&asset_server, &image_roles, path.clone(), *kind));
-    }
-    let critical = previous.plan.critical.keys().cloned().collect();
-    if cache.critical != critical {
-        cache.critical = critical;
     }
 
     let unaccounted = previous
@@ -424,36 +423,32 @@ fn build_asset_plan(
     if let Some(scene) = manifest.get(&scene_name) {
         let lookahead = usize::from(state.loading_strategy.lookahead.clamp(1, 500));
         let window = configured_action_window(cursor, lookahead);
-        for resource in scene
+        let nearby = scene
             .resources
             .iter()
-            .filter(|resource| window.contains(&resource.action_index))
-            .filter(|resource| !resource.is_dynamic())
-        {
+            .filter(|resource| window.contains(&resource.action_index));
+        let call_end = cursor.saturating_add(lookahead);
+        let called = scene
+            .sub_scenes
+            .iter()
+            .filter(|reference| (cursor..=call_end).contains(&reference.action_index))
+            .filter_map(|reference| manifest.get(&reference.scene))
+            .flat_map(|called| &called.resources)
+            .filter(|resource| resource.action_index <= lookahead);
+
+        // Current-scene resources have priority over calls. Count only distinct
+        // predictions after excluding active resources, aliases and video.
+        for resource in nearby.chain(called) {
+            if resource.kind == ResourceKind::Video || resource.is_dynamic() {
+                continue;
+            }
             let path = resource.resolved_path(config);
             if state.loading_strategy.blocking {
                 plan.require(path, resource.kind);
             } else {
                 plan.warm_predicted(path, resource.kind);
-            }
-        }
-        let call_end = cursor.saturating_add(lookahead);
-        for reference in scene.sub_scenes.iter().filter(|reference| {
-            reference.action_index >= cursor && reference.action_index <= call_end
-        }) {
-            if let Some(called_scene) = manifest.get(&reference.scene) {
-                for resource in called_scene
-                    .resources
-                    .iter()
-                    .filter(|resource| resource.action_index <= lookahead)
-                    .filter(|resource| !resource.is_dynamic())
-                {
-                    let path = resource.resolved_path(config);
-                    if state.loading_strategy.blocking {
-                        plan.require(path, resource.kind);
-                    } else {
-                        plan.warm_predicted(path, resource.kind);
-                    }
+                if plan.predicted.len() == MAX_PREDICTED_ASSETS {
+                    break;
                 }
             }
         }
@@ -767,6 +762,50 @@ mod tests {
 
         assert!(plan.speculative_assets().next().is_none());
         assert!(!plan.retains("characters/{route}.webp"));
+    }
+
+    #[test]
+    fn lookahead_counts_distinct_assets_across_calls_and_keeps_blocking_requests() {
+        use crate::runtime::resources::LocalSceneAssets;
+        let mut state = GameState(keine_core::State::new());
+        state.current_scene = "main".into();
+        state.ended = false;
+        let config = GameConfigResource(keine_core::config::GameConfig::default());
+        let span = SourceSpan { line: 1, column: 1 };
+        let voice = |index: usize| ResourceRef {
+            path: format!("{index}.opus"),
+            kind: ResourceKind::Voice,
+            action_index: index,
+            span,
+        };
+        let mut manifest = LocalAssetManifest::default();
+        manifest.insert(
+            "main".into(),
+            LocalSceneAssets {
+                resources: vec![voice(0), voice(0), voice(1)],
+                sub_scenes: vec![keine_loader::SceneRef {
+                    scene: "called".into(),
+                    action_index: 2,
+                    span,
+                }],
+                ..default()
+            },
+        );
+        manifest.insert(
+            "called".into(),
+            LocalSceneAssets {
+                resources: (1..=10).map(voice).collect(),
+                ..default()
+            },
+        );
+        let plan = build_asset_plan(&state, &config, &manifest);
+        assert_eq!(plan.predicted.len(), MAX_PREDICTED_ASSETS);
+        assert!(plan.retains(&config.voice_path("7.opus")));
+        assert!(!plan.retains(&config.voice_path("8.opus")));
+        state.loading_strategy.blocking = true;
+        let plan = build_asset_plan(&state, &config, &manifest);
+        assert_eq!(plan.critical.len(), 11);
+        assert!(plan.critical.contains_key(&config.voice_path("10.opus")));
     }
 
     #[test]

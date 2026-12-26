@@ -847,7 +847,7 @@ fn search_source(
     }
 }
 
-/// Revalidate whole documents, then replace backwards. No filesystem writes;
+/// Revalidate whole documents, then copy each unchanged span once. No filesystem writes;
 /// the caller applies one existing source transaction after every file passes.
 fn prepare_replacements(
     results: &SearchResults,
@@ -907,10 +907,14 @@ fn prepare_replacements(
                 crate::i18n::tr("Replacement exceeds the undo budget; select fewer files").into(),
             );
         }
-        let mut after = before.clone();
-        for hit in hits.into_iter().rev() {
-            after.replace_range(hit.range.clone(), replacement);
+        let mut after = String::with_capacity(size);
+        let mut cursor = 0;
+        for hit in hits {
+            after.push_str(&before[cursor..hit.range.start]);
+            after.push_str(replacement);
+            cursor = hit.range.end;
         }
+        after.push_str(&before[cursor..]);
         if after != *before {
             edits.push((path.to_owned(), after));
         }
@@ -972,6 +976,14 @@ mod tests {
                 edits[1].1,
                 originals[&edits[1].0].replace("İSTANBUL", replacement)
             );
+        }
+        let edits = prepare_replacements(&results, &HashSet::new(), "夜", |path| {
+            originals.get(path).cloned()
+        })
+        .unwrap();
+        assert_eq!(edits.len(), 2);
+        for (path, after) in edits {
+            assert_eq!(after, originals[&path].replace("İSTANBUL", "夜"));
         }
         // Even if the same word remains at the same offset, another edit makes
         // the old replacement plan invalid. No partial edits are returned.

@@ -135,6 +135,8 @@ cargo run --locked --no-default-features --features publisher,ui-sounds,video-na
 # macOS 实际设备；管线输出与 HAL 设备归属，不是整游戏视觉验收。
 cargo test --locked --lib --features publisher,video-native,hot-reload on_gpu -- --ignored
 cargo test --locked --lib --features publisher,video-native,hot-reload metal_cache_follows_replacement_device -- --ignored
+# macOS 测试线程不启动 winit 事件循环，保留渲染器，检查 Preview 存档与工程目录隔离
+cargo test --locked -p keine --lib --all-features authoring_preview_uses_an_isolated_persistence_root -- --ignored
 ```
 
 不要把 `video-native` 的 no-audio 编译检查替换为默认音频构建；两者覆盖不同边界。
@@ -409,6 +411,36 @@ cargo run --locked --profile profiling --no-default-features --features ui-sound
 当前指南只保留可用的测量方法、主要结果与限制，不继续累积阶段待办或历次测试数量。
 
 ### 引擎执行、加载与空帧
+
+0.17.3，基线 `28f2df5`。Apple M5 Pro、24 GiB、macOS 27.3.1、Rust 1.101.0。
+同一输入交替运行三轮（先旧、先新、先旧），取三轮中位数。桌面未隔离。Core 使用
+Criterion 的点估计，其他项使用 test profile 单线程循环的每次平均值。
+
+| CPU 路径 | 修改前 | 修改后 |
+| --- | ---: | ---: |
+| 同场景分派 10 万条注释 | 1.131 ms | 0.410 ms |
+| 1,000 轮赋值、条件、插值对白和推进 | 4.663 ms | 4.623 ms |
+| 列表 `in` 未命中，16 / 65,536 项 | 68.9 ns / 190.7 µs | 33.4 ns / 73.3 µs |
+| 同一列表变量相等比较，16 / 65,536 项 | 111.4 ns / 303.9 µs | 39.6 ns / 81.9 µs |
+| 预取计划，4 / 20 / 500 条不同语音引用 | 0.57 / 2.60 / 63.63 µs | 0.56 / 1.06 / 1.08 µs |
+| Preview 快照，64 / 1,024 / 8,192 个整数变量 | 5.32 / 74.84 / 975.78 µs | 5.44 / 29.60 / 221.36 µs |
+| Editor 构造替换结果，844,000 字节、开头连续 2,000 处变长替换 | 33.14 ms | 0.091 ms |
+
+场景查找按批次复用，列表只读操作借用已有值。混合对白、少量预取和 64 个变量的差异在
+轮间波动内。非阻塞预取收齐 8 个不同候选即停，阻塞加载仍检查整个窗口。
+Preview 只排序前 128 项。替换测试保留原文核验，命中集中在大段尾文之前，放大了反复
+搬移尾文的成本。上述测量排除输入准备、搜索、磁盘、解码、IPC 和绘制，无法推算帧率。
+
+```sh
+# 两边使用同一份 tests/bench/core/script/runtime.rs，Program 在计时前装入
+cargo bench --locked --offline -p keine-core --bench script-runtime -- \
+  'step_preinstalled|dialogue_preinstalled|eiyashou_list_read/(contains_first|contains_missing|equal)/(16|65536)$' \
+  --sample-size 18 --warm-up-time 0.25 --measurement-time 0.65 --nresamples 2500 --discard-baseline --noplot
+```
+
+本机 `target/review-28f2df5/` 保留逐轮数据、哈希和复现命令。临时探针分别循环构造
+预取计划 3,000 次、快照 400 次、替换结果 10 次，计入结果释放。首批与编译并行的
+Core 数据单独保存在 `parallel/`，表中使用编译结束后重测的三轮。
 
 0.16.0 审查期间，同一 Apple M5 Pro / 24 GiB / macOS 27.0.1、Rust 1.99.0 和锁文件，构造输入在
 计时外。列表 length/index 原先先复制整个 Array；现在借用变量或字面量，仅复制

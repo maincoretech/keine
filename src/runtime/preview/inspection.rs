@@ -76,11 +76,16 @@ pub(crate) fn runtime_snapshot(world: &World) -> RuntimeSnapshot {
                 .map(|(name, value)| (true, name, value)),
         )
         .collect::<Vec<_>>();
-    variables.sort_unstable_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
+    let by_name =
+        |a: &(bool, &String, &Value), b: &(bool, &String, &Value)| (a.0, a.1).cmp(&(b.0, b.1));
     snapshot.omitted_variables = variables.len().saturating_sub(MAX_VARIABLES);
+    if variables.len() > MAX_VARIABLES {
+        variables.select_nth_unstable_by(MAX_VARIABLES, by_name);
+        variables.truncate(MAX_VARIABLES);
+    }
+    variables.sort_unstable_by(by_name);
     snapshot.variables = variables
         .into_iter()
-        .take(MAX_VARIABLES)
         .enumerate()
         .map(|(index, (global, name, value))| {
             if name.len() <= MAX_NAME_BYTES
@@ -136,7 +141,7 @@ fn append_wait_reasons(state: &State, reasons: &mut Vec<String>) {
     if state.menu.is_some() {
         reasons.push("Choice".into());
     }
-    if state.user_input.is_some() {
+    if state.user_input.is_some() && !reasons.iter().any(|reason| reason == "Text input") {
         reasons.push("Text input".into());
     }
     let mut blocked = false;
@@ -247,6 +252,26 @@ mod tests {
     }
 
     #[test]
+    fn text_input_is_reported_once_even_when_the_overlay_has_focus() {
+        let mut world = World::new();
+        let mut state = State::new();
+        state.current_scene = "main".into();
+        state.insert_scene(
+            "main".into(),
+            vec![keine_core::Action::UserInput {
+                variable: "name".into(),
+                title: "Name".into(),
+                button: "OK".into(),
+            }],
+        );
+        keine_core::step::step(&mut state);
+        world.insert_resource(GameState(state));
+        assert_eq!(runtime_snapshot(&world).waiting, ["Text input"]);
+        world.insert_resource(UiInputScope::UserInput);
+        assert_eq!(runtime_snapshot(&world).waiting, ["Text input"]);
+    }
+
+    #[test]
     fn inspection_is_bounded_deterministic_and_keeps_waits_distinct_from_save_safety() {
         let mut world = World::new();
         let mut state = State::new();
@@ -256,6 +281,7 @@ mod tests {
         state
             .vars
             .insert("b".into(), Value::Array(vec![Value::Int(1); 1000]));
+        state.global_vars.insert("a".into(), Value::Int(1));
         for index in 0..200 {
             state.vars.insert(format!("z{index:03}"), Value::Int(index));
         }
@@ -264,7 +290,8 @@ mod tests {
         assert_eq!(snapshot.waiting, ["Timed wait"]);
         assert!(snapshot.checkpoint_is_live); // Timed waits are serializable.
         assert_eq!(snapshot.variables.len(), MAX_VARIABLES);
-        assert_eq!(snapshot.omitted_variables, 74);
+        assert_eq!(snapshot.omitted_variables, 75);
+        assert_eq!(snapshot.variables[MAX_VARIABLES - 1].0, "z125");
         assert!(snapshot.variables[0].1.len() <= MAX_VALUE_BYTES);
         assert_eq!(snapshot.variables[1].1, "Array [1000]");
         assert_eq!(snapshot, runtime_snapshot(&world));

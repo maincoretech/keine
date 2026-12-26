@@ -380,9 +380,14 @@ pub fn clear_games(store: &dyn StoreAdapter, project_root: &Path) -> Result<()> 
     for entry in entries {
         let entry = entry.context("failed to inspect save directory entry")?;
         let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let is_slot =
-            name.starts_with("slot_") && (name.ends_with(&store_suffix) || name.ends_with(".webp"));
+        let is_slot = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("slot_"))
+            .and_then(|name| {
+                name.strip_suffix(&store_suffix)
+                    .or_else(|| name.strip_suffix(".webp"))
+            })
+            .is_some_and(|id| id.parse::<u32>().is_ok_and(|slot| slot.to_string() == id));
         if is_slot {
             fs::remove_file(entry.path())
                 .with_context(|| format!("failed to delete {}", entry.path().display()))?;
@@ -748,6 +753,10 @@ mod tests {
         save_game(&KeineStore, &sample_state(), 4, &root).unwrap();
         fs::write(preview_path(&root, 4), b"preview").unwrap();
         fs::write(root.join("saves/settings.bin"), b"settings").unwrap();
+        let unrelated = ["slot_cover.webp", "slot_4.backup.sav", "slot_04.webp"];
+        for name in unrelated {
+            fs::write(root.join("saves").join(name), b"keep").unwrap();
+        }
 
         clear_games(&KeineStore, &root).unwrap();
 
@@ -757,6 +766,10 @@ mod tests {
         );
         assert_eq!(inspect_slot(&KeineStore, 4, &root), SlotStatus::Empty);
         assert!(root.join("saves/settings.bin").exists());
+        assert!(!preview_path(&root, 4).exists());
+        for name in unrelated {
+            assert_eq!(fs::read(root.join("saves").join(name)).unwrap(), b"keep");
+        }
         let _ = fs::remove_dir_all(root);
     }
 
