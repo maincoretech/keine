@@ -1309,7 +1309,7 @@ Kēne 的接入证据在 `target/performance/quality-review/v2-*`；库的原始
 新 wire-format fuzz、其他平台 GUI/游戏运行仍须各自验证。
 
 Kēne 发布端实测序列下限 42、无变化重打包 42、提高下限后 100；非法/零下限拒绝且
-原序列 100 包仍有效。v1 必须从源素材重建 v2；升级流程与客户端回退策略见[发布指南](release.md#hakutaku-025--v2)。
+原序列 100 包仍有效。v1 必须从源素材重建 v2；升级流程与客户端回退策略见[发布指南](release.md#hakutaku-026--v2)。
 
 离线密钥重建的回归入口为 `cargo test --locked -p keine-loader --test runtime_keys`：
 优化/LTO 编译后检查不同拆分还原相同密钥，并验证缺失/短材料拒绝和输入文件重建跟踪。

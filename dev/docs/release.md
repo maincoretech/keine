@@ -382,19 +382,19 @@ export GIT_SSL_CAINFO="$CURL_CA_BUNDLE"
   宿主运行库保持安全更新；未来 24.04 runner 退役时，优先用受维护的 24.04 容器保留基线。
   提高最低系统要求需单独说明，并重新验收最终包。
 
-### Hakutaku 0.2.5 / v2
+### Hakutaku 0.2.6 / v2
 
 资源包仅接受 Hakutaku v2。v1 没有兼容读取、旧密文复用或自动迁移；旧项目从原始
 资源重新打包到全新输出目录，保留原 publisher identity，并同时分发新 Engine 与
 新资源包。`KEINE_HAKUTAKU_RELEASE_FLOOR` 可设为上次发行序号加一；已有 v2
 目录有变化时继续递增；无变化时可保留原序号，较低下限不会使其回退。该变量只影响资源发布，不改变 Save/IR。
 
-wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/32f28e741bd0154a5c96d2377b5cd801cb5118aa/docs/FORMAT.md)
-和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/32f28e741bd0154a5c96d2377b5cd801cb5118aa/docs/PERFORMANCE.md)。
+wire layout 与块策略分别见锁定 Hakutaku 的 [FORMAT](https://github.com/maincoretech/hakutaku/blob/daed7f66fc4e025d2d0e12248617db93c6556763/docs/FORMAT.md)
+和 [PERFORMANCE](https://github.com/maincoretech/hakutaku/blob/daed7f66fc4e025d2d0e12248617db93c6556763/docs/PERFORMANCE.md)。
 Kēne 保留编译 Program、资源 allowlist、挂载根目录和 identity 注入的职责，不复制包格式规范。
 
-Core/Pack 固定为 `=0.2.5`，Git revision 为
-`32f28e741bd0154a5c96d2377b5cd801cb5118aa`，Cargo.lock 同步固定来源；
+Core/Pack 固定为 `=0.2.6`，Git revision 为
+`daed7f66fc4e025d2d0e12248617db93c6556763`，Cargo.lock 同步固定来源；
 检出项目即可构建，无需相邻的 Hakutaku 工作区。
 
 ### 离线保护的停止标准
