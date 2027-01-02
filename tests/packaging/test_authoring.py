@@ -1,4 +1,4 @@
-"""Packaging boundary: RPATH lookup must retain original library provenance."""
+"""Desktop package publication, runtime validation and library provenance."""
 import importlib.util
 import os
 from pathlib import Path
@@ -130,6 +130,60 @@ class LinuxPackageTests(unittest.TestCase):
 
 
 class WindowsPackageTests(unittest.TestCase):
+    def test_busy_package_retries_only_the_final_rename(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            engine, output = root / 'engine.exe', root / 'release'
+            engine.write_bytes(b'engine')
+            rename = Path.rename
+            attempts = []
+
+            def busy(staging, destination):
+                attempts.append(staging)
+                self.assertFalse(destination.exists())
+                self.assertTrue((staging / 'BUILD.json').is_file())
+                if len(attempts) <= 2:
+                    error = PermissionError('busy')
+                    error.winerror = 5 if len(attempts) == 1 else 32
+                    raise error
+                return rename(staging, destination)
+
+            with patch.object(packaging.platform, 'system', return_value='Windows'), \
+                    patch.dict(os.environ, {'SystemRoot': str(root)}), \
+                    patch.object(packaging, 'windows_libraries'), \
+                    patch.object(packaging, 'cargo_metadata', return_value=None), \
+                    patch.object(packaging.subprocess, 'run') as run, \
+                    patch.object(Path, 'rename', busy), patch('time.sleep') as sleep:
+                packaging.package(None, engine, output)
+            self.assertEqual([c.args[0][1] for c in run.call_args_list], ['validate', '--version'])
+            self.assertEqual(sleep.call_count, 2)
+            self.assertEqual(len(set(attempts)), 1)
+            self.assertEqual((output / 'keine.exe').read_bytes(), b'engine')
+            self.assertFalse(attempts[0].exists())
+
+    def test_publish_fails_closed_on_persistent_or_unrelated_errors(self):
+        for code, conflict in [(5, False), (5, True), (112, False), (None, False)]:
+            with self.subTest(code=code, conflict=conflict), tempfile.TemporaryDirectory() as temp:
+                staging, output = Path(temp) / 'package', Path(temp) / 'output'
+                staging.mkdir()
+                if conflict:
+                    output.mkdir()
+                error = PermissionError('cannot rename')
+                if code is not None:
+                    error.winerror = code
+                with patch.object(Path, 'rename', side_effect=error) as rename, \
+                        patch('time.sleep') as sleep, self.assertRaises(PermissionError) as raised:
+                    packaging.publish_package(staging, output)
+                self.assertIs(raised.exception, error)
+                if code == 5 and not conflict:
+                    self.assertGreater(sleep.call_count, 0)
+                    self.assertLessEqual(sum(c.args[0] for c in sleep.call_args_list), 10)
+                else:
+                    sleep.assert_not_called()
+                self.assertEqual(rename.call_count, sleep.call_count + 1)
+                self.assertTrue(staging.is_dir())
+                self.assertEqual(output.exists(), conflict)
+
     def test_sdk_terms_are_appended_without_a_separate_notice_directory(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

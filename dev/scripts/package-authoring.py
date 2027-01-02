@@ -10,6 +10,7 @@ import plistlib
 import shutil
 import subprocess
 import tempfile
+import time
 from package_notices import append_file, cargo_metadata, write
 from package_windows import libraries as windows_runtime, sdk_root
 
@@ -110,6 +111,21 @@ def macos_app(editor, engine, output):
     subprocess.run(['bash', str(REPO / 'dev/scripts/sign-macos.sh'), str(app)], check=True)
 
 
+def publish_package(staging, output):
+    # Windows can briefly deny the directory rename after running the staged
+    # executable. Retry only that operation, keeping the validated tree intact.
+    for delay in (0.1, 0.2, 0.4, 0.8, 1.6, 3.2):
+        try:
+            staging.rename(output)
+            return
+        except OSError as error:
+            # ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+            if getattr(error, 'winerror', None) not in (5, 32, 33) or os.path.lexists(output):
+                raise
+            time.sleep(delay)
+    staging.rename(output)
+
+
 def package(editor, engine, output):
     system = platform.system()
     engine, output = engine.resolve(strict=True), output.absolute()
@@ -185,7 +201,7 @@ def package(editor, engine, output):
             'https://github.com/maincoretech/keine/blob/main/dev/docs/release.md\n'
         )
         (staging / 'START.txt').write_text(instructions, encoding='utf-8')
-        staging.rename(output)
+        publish_package(staging, output)
 
 
 if __name__ == '__main__':
